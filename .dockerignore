@@ -4,3 +4,12 @@ dist
 *.md
 .env
 .env.*
+# Не тащим в контекст сборки то, что образу не нужно.
+deploy
+backup
+playground
+k8s
+k8s_templates
+docs
+.woodpecker
+agent

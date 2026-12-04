@@ -95,10 +95,10 @@ def delete_zone(
 
     if hard:
         _db.hard_delete_zone(zone_name)
-        return {"status": "hard_deleted", **cm_result}
+        return {**cm_result, "status": "hard_deleted"}
     else:
         _db.soft_delete_zone(zone_name)
-        return {"status": "soft_deleted", **cm_result}
+        return {**cm_result, "status": "soft_deleted"}
 
 
 @router.post("/{zone_name}/restore", status_code=200)

@@ -1,6 +1,13 @@
 # syntax=docker/dockerfile:1
 # База cznic/knot — тот же knotc, что в кластере (conf-check).
-FROM node:22-alpine AS frontend
+#
+# Образы баз берутся из аргументов, чтобы CI мог тянуть их из своего реестра
+# (см. .woodpecker/mirror.yml) и не зависеть от docker.io. По умолчанию —
+# публичные адреса, так что локальная сборка работает без изменений.
+ARG NODE_IMAGE=node:22-alpine
+ARG KNOT_IMAGE=cznic/knot:3.4
+
+FROM ${NODE_IMAGE} AS frontend
 WORKDIR /frontend
 
 COPY package.json package-lock.json* ./
@@ -9,7 +16,7 @@ RUN if [ -f package-lock.json ]; then npm ci --no-audit; else npm install --no-a
 COPY . .
 RUN npm run build
 
-FROM cznic/knot:3.4
+FROM ${KNOT_IMAGE}
 WORKDIR /app/backend
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

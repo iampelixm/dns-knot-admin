@@ -822,3 +822,33 @@ Knot генерирует KSK и ZSK автоматически при вклю�
 - `JWT_SECRET` — в Secret `dnsadmin-auth`
 - `ADMIN_USERNAME` / `ADMIN_PASSWORD` — там же
 - AXFR TSIG — в Secret `knot-axfr`, ключ `axfr.conf`
+
+---
+
+## Авто-бэкап зон
+
+Фоновый поллер (`app/poller.py`) раз в `AUTO_BACKUP_INTERVAL` секунд (по умолчанию 3600)
+читает `*.zone` из ConfigMap primary, сравнивает `sha256` содержимого с последней
+версией в `zone_versions` и при отличии создаёт снапшот с `source='poller'`.
+Дополнительно опрашивает SOA serial по UDP и сообщает о drift.
+
+| Переменная | По умолчанию | Назначение |
+|------------|--------------|------------|
+| `AUTO_BACKUP_ENABLED` | `true` | включить поллер |
+| `AUTO_BACKUP_INTERVAL` | `3600` | период проверки, сек |
+| `AUTO_BACKUP_SOA_TIMEOUT` | `2` | таймаут SOA-пробы, сек |
+| `ZONE_VERSIONS_LIMIT` | `100` | сколько версий хранить на зону |
+
+### Эндпоинты
+
+```
+GET    /api/backup/status                      — статус поллера, статистика, SOA drift
+POST   /api/backup/run                         — ручной запуск проверки
+GET    /api/backup/export-all[?zone=...]       — tar.gz последних версий + metadata.json
+
+GET    /api/zones/{zone}/versions[?limit=N]    — список версий (без content)
+GET    /api/zones/{zone}/versions/{id}         — содержимое версии
+GET    /api/zones/{zone}/versions/{id}/export  — скачать версию как .zone
+DELETE /api/zones/{zone}/versions/{id}         — удалить версию
+POST   /api/zones/{zone}/versions/{id}/restore — пролить версию в ConfigMap + рестарт Knot
+```

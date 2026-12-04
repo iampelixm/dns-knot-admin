@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -6,6 +7,8 @@ import hashlib
 from typing import Any
 
 from app import crypto_utils
+
+logger = logging.getLogger(__name__)
 
 DB_PATH = os.environ.get("DNSADMIN_DB_PATH", "/data/dnsadmin.db")
 
@@ -201,6 +204,77 @@ def get_latest_version(zone_name: str) -> dict | None:
     return dict(row) if row else None
 
 
+def _versions_limit() -> int:
+    """Лимит хранимых версий на зону (ENV ZONE_VERSIONS_LIMIT, по умолчанию 100)."""
+    try:
+        return max(1, int(os.environ.get("ZONE_VERSIONS_LIMIT", "100")))
+    except ValueError:
+        return 100
+
+
+def enforce_version_limit(zone_name: str, limit: int | None = None) -> int:
+    """Удалить старые версии зоны сверх limit. Возвращает число удалённых."""
+    if limit is None:
+        limit = _versions_limit()
+    conn = get_db()
+    cur = conn.execute(
+        "DELETE FROM zone_versions WHERE zone_name = ? AND id NOT IN ("
+        "    SELECT id FROM zone_versions WHERE zone_name = ? "
+        "    ORDER BY created_at DESC, id DESC LIMIT ?"
+        ")",
+        (zone_name, zone_name, limit),
+    )
+    removed = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    conn.commit()
+    conn.close()
+    return removed
+
+
+def list_versions(zone_name: str, limit: int = 100) -> list[dict]:
+    """Список версий зоны без содержимого (свежие первыми)."""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, zone_name, serial, checksum, source, created_at, "
+        "length(content) AS size "
+        "FROM zone_versions WHERE zone_name = ? "
+        "ORDER BY created_at DESC, id DESC LIMIT ?",
+        (zone_name, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_version(version_id: int) -> dict | None:
+    conn = get_db()
+    row = conn.execute(
+        "SELECT id, zone_name, content, serial, checksum, source, created_at "
+        "FROM zone_versions WHERE id = ?",
+        (version_id,),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def delete_version(version_id: int) -> bool:
+    conn = get_db()
+    conn.execute("DELETE FROM zone_versions WHERE id = ?", (version_id,))
+    n = conn.execute("SELECT changes()").fetchone()[0]
+    conn.commit()
+    conn.close()
+    return n > 0
+
+
+def versions_stats() -> dict[str, Any]:
+    """Общая статистика по версиям: число зон, версий и суммарный размер."""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT zone_name) AS zones, COUNT(*) AS versions, "
+        "COALESCE(SUM(length(content)), 0) AS bytes FROM zone_versions"
+    ).fetchone()
+    conn.close()
+    return {"zones": row["zones"], "versions": row["versions"], "bytes": row["bytes"]}
+
+
 def create_version(
     zone_name: str,
     content: str,
@@ -214,6 +288,10 @@ def create_version(
         (zone_name, serial),
     )
     conn.execute(
+        "UPDATE zones SET serial = ?, updated_at = datetime('now') WHERE zone_name = ?",
+        (serial, zone_name),
+    )
+    conn.execute(
         "INSERT INTO zone_versions (zone_name, content, serial, checksum, source) "
         "VALUES (?, ?, ?, ?, ?)",
         (zone_name, content, serial, checksum, source),
@@ -221,6 +299,7 @@ def create_version(
     vid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     conn.commit()
     conn.close()
+    enforce_version_limit(zone_name)
     return vid
 
 
@@ -256,6 +335,7 @@ def startup_backup(
     zones_imported = 0
     versions_imported = 0
     tsig_keys_imported = 0
+    tsig_skipped = 0
 
     conn = get_db()
     try:
@@ -266,6 +346,15 @@ def startup_backup(
                 "INSERT OR IGNORE INTO zones (zone_name, serial) VALUES (?, ?)",
                 (zone_name, serial),
             )
+            # Идемпотентно: если такая версия уже есть (например, БД осталась
+            # с ручного деплоя, а флаг initial_backup_done не выставлен),
+            # не плодим дубликаты и не перезаписываем более свежие версии.
+            exists = conn.execute(
+                "SELECT 1 FROM zone_versions WHERE checksum = ? LIMIT 1",
+                (checksum,),
+            ).fetchone()
+            if exists:
+                continue
             conn.execute(
                 "INSERT INTO zone_versions (zone_name, content, serial, checksum, source) "
                 "VALUES (?, ?, ?, ?, 'initial')",
@@ -283,7 +372,13 @@ def startup_backup(
                 alg = item.get("algorithm", "hmac-sha256")
                 secret_plain = item.get("secret_plaintext", "")
                 scope = item.get("scope", "axfr")
-                encrypted = crypto_utils.encrypt_secret(secret_plain)
+                try:
+                    encrypted = crypto_utils.encrypt_secret(secret_plain)
+                except RuntimeError:
+                    # MASTER_ENCRYPTION_KEY не задан: зоны импортировать всё
+                    # равно можно, а TSIG-ключи — только когда ключ появится.
+                    tsig_skipped += 1
+                    continue
                 conn.execute(
                     "INSERT OR IGNORE INTO tsig_keys (key_id, algorithm, secret_encrypted, scope) "
                     "VALUES (?, ?, ?, ?)",
@@ -291,10 +386,14 @@ def startup_backup(
                 )
                 tsig_keys_imported += 1
 
-        setting_set_raw(conn, "initial_backup_done", "true")
+        # Флаг ставим, только если все ключи удалось обработать: иначе при
+        # следующем старте (уже с MASTER_ENCRYPTION_KEY) импорт повторится и
+        # дозаведёт то, что раньше пропустили.
+        if tsig_skipped == 0:
+            setting_set_raw(conn, "initial_backup_done", "true")
         conn.commit()
 
-        migrate_zone_records_from_versions_in_conn(conn, zone_files)
+        _migrate_zone_records_from_versions_in_conn(conn, zone_files)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -302,11 +401,18 @@ def startup_backup(
     finally:
         conn.close()
 
+    if tsig_skipped:
+        logger.warning(
+            "startup_backup: MASTER_ENCRYPTION_KEY не задан — пропущено TSIG-ключей: %d",
+            tsig_skipped,
+        )
+
     return {
         "status": "ok",
         "zones_imported": zones_imported,
         "versions_imported": versions_imported,
         "tsig_keys_imported": tsig_keys_imported,
+        "tsig_keys_skipped": tsig_skipped,
     }
 
 

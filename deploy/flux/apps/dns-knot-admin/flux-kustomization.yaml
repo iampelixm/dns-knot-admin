@@ -1,0 +1,32 @@
+# Flux: применение манифестов dnsadmin из GitOps-репозитория pelixm/fluxcd
+# (apps/dns-knot-admin). Файл копируется туда CI-пайплайном
+# (.woodpecker/deploy.yml).
+#
+# Источник — GitRepository `flux-system`, поэтому отдельный GitRepository не
+# нужен.
+#
+# prerequisites (создаются вручную, в git не лежат):
+#   Secret dnsadmin-auth         (JWT_SECRET, ADMIN_USERNAME, ADMIN_PASSWORD,
+#                                 MASTER_ENCRYPTION_KEY)
+#   Secret registry-summersite   (imagePullSecret)
+#   Secret dnsadmin-webhook-tls  (TLS для webhook 8443)
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: dns-knot-admin
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  path: ./apps/dns-knot-admin/overlays/home
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: dnsadmin
+      namespace: dns-knot

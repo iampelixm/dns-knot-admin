@@ -69,6 +69,13 @@ spec:
                 secretKeyRef:
                   name: dnsadmin-auth
                   key: MASTER_ENCRYPTION_KEY
+            # Периодическая проверка зон + авто-бэкап в SQLite (zone_versions)
+            - name: AUTO_BACKUP_ENABLED
+              value: "true"
+            - name: AUTO_BACKUP_INTERVAL
+              value: "3600"
+            - name: ZONE_VERSIONS_LIMIT
+              value: "100"
           readinessProbe:
             httpGet:
               path: /health

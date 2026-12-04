@@ -1,0 +1,130 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dnsadmin
+  namespace: dns-knot
+  labels:
+    app: dnsadmin
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+  selector:
+    matchLabels:
+      app: dnsadmin
+  template:
+    metadata:
+      labels:
+        app: dnsadmin
+    spec:
+      serviceAccountName: dnsadmin
+      imagePullSecrets:
+        - name: registry-summersite
+      containers:
+        - name: dnsadmin
+          image: dnsadmin
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+            - containerPort: 8443
+              name: https-webhook
+              protocol: TCP
+          env:
+            - name: NAMESPACE
+              value: dns-knot
+            - name: KNOT_CONFIGMAP_NAME
+              value: knot-config
+            - name: KNOT_DEPLOYMENT_NAME
+              value: knot
+            - name: DEFAULT_ZONE
+              value: summersite.ru
+            - name: KNOT_DNS_HOST
+              value: knot
+            - name: DNS_HEALTH_PROBE_ZONE
+              value: summersite.ru
+            # Пер-доменные роли: primary first, secondary master (knot-ns2).
+            - name: KNOT_INSTANCES
+              value: >-
+                [{"id": "first", "label": "first (primary)", "ip": "37.230.115.233",
+                "role": "primary", "configmap": "knot-config", "deployment": "knot"},
+                {"id": "master", "label": "master (secondary)", "ip": "77.106.252.16",
+                "role": "secondary", "configmap": "knot-config-ns2", "deployment": "knot-ns2"}]
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: dnsadmin-auth
+                  key: JWT_SECRET
+            - name: ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: dnsadmin-auth
+                  key: ADMIN_USERNAME
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: dnsadmin-auth
+                  key: ADMIN_PASSWORD
+            # MASTER_ENCRYPTION_KEY нужен для шифрования TSIG-секретов в SQLite.
+            # Ключ обязателен; создаётся вручную в Secret dnsadmin-auth
+            # (см. README: openssl rand -base64 32).
+            - name: MASTER_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: dnsadmin-auth
+                  key: MASTER_ENCRYPTION_KEY
+                  optional: true
+            - name: WEBHOOK_GROUP_NAME
+              value: dnsadmin.knot.io
+            - name: TLS_CERT_PATH
+              value: /etc/dnsadmin-tls/tls.crt
+            - name: TLS_KEY_PATH
+              value: /etc/dnsadmin-tls/tls.key
+            # Периодическая проверка зон + авто-бэкап версий в SQLite.
+            - name: AUTO_BACKUP_ENABLED
+              value: "true"
+            - name: AUTO_BACKUP_INTERVAL
+              value: "3600"
+            - name: ZONE_VERSIONS_LIMIT
+              value: "100"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 400m
+              memory: 512Mi
+          volumeMounts:
+            - name: dnsadmin-tls
+              mountPath: /etc/dnsadmin-tls
+              readOnly: true
+            - name: dnsadmin-data
+              mountPath: /data
+      volumes:
+        - name: dnsadmin-tls
+          secret:
+            secretName: dnsadmin-webhook-tls
+            defaultMode: 0400
+        # SQLite dnsadmin.db живёт на ноде (local-path). Переезд с ручного
+        # деплоя без потери истории: тот же hostPath, что и раньше.
+        - name: dnsadmin-data
+          hostPath:
+            path: /var/lib/rancher/k3s/storage/dnsadmin
+            type: DirectoryOrCreate

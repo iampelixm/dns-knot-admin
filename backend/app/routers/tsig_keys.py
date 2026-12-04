@@ -20,6 +20,19 @@ JWT_ALGORITHM = "HS256"
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+class CreateBody(BaseModel):
+    """Тело создания TSIG-ключа.
+
+    `name` — id ключа (латиница, цифры, дефис); `algorithm` — hmac-*;
+    `scope` — axfr (transfer) или dns_update (update).
+    """
+
+    name: str = Field("", description="Идентификатор ключа, например gitlab-deploy")
+    algorithm: str = Field("hmac-sha256", description="Алгоритм: hmac-sha256 и т.п.")
+    scope: str = Field("axfr", description="axfr | dns_update")
+    description: str = ""
+
+
 def _get_current_user(
     cred: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> Dict[str, Any]:
@@ -54,7 +67,16 @@ def list_keys(
         "SELECT key_id, algorithm, status, scope, created_at, revoked_at FROM tsig_keys ORDER BY created_at DESC"
     ).fetchall()
     conn.close()
-    return {"keys": rows}
+    return {"keys": [dict(r) for r in rows]}
+
+
+@router.post("", status_code=201)
+def create_key_body(
+    body: CreateBody,
+    _: Dict[str, Any] = Depends(_get_current_user),
+) -> Dict[str, Any]:
+    """Создать TSIG-ключ; имя берётся из `name` в теле."""
+    return _create_key(body.name, body)
 
 
 @router.post("/{key_id}")
@@ -64,7 +86,11 @@ def create_key(
     _: Dict[str, Any] = Depends(_get_current_user),
 ) -> Dict[str, Any]:
     """Создать новый TSIG-ключ (генерирует случайный secret)."""
-    kid = body.name.strip()
+    return _create_key(key_id, body)
+
+
+def _create_key(key_id: str, body: CreateBody) -> Dict[str, Any]:
+    kid = body.name.strip() or key_id.strip()
     if not kid:
         raise HTTPException(status_code=400, detail="name обязателен")
     if body.scope not in ("axfr", "dns_update"):

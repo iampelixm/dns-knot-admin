@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Базовый набор только для dnsadmin. Knot (primary/secondary), dns-agent,
+# ConfigMap'ы зон и Secret'ы остаются вне Flux — они управляются вручную и
+# меняются через сам dnsadmin.
+#
+# prerequisites (создаются вручную, в git не лежат):
+#   Secret dnsadmin-auth         — JWT_SECRET / ADMIN_USERNAME / ADMIN_PASSWORD
+#                                  (и MASTER_ENCRYPTION_KEY для шифрования TSIG)
+#   Secret registry-summersite   — imagePullSecret к git.summer-site.ru
+#   Secret dnsadmin-webhook-tls  — TLS для webhook на 8443
+#
+# Namespace dns-knot намеренно НЕ в ресурсах: в нём живут Knot, зоны и
+# Secret'ы. Flux не должен владеть namespace'ом и не должен иметь возможности
+# удалить его prune'ом. Namespace создаётся один раз вручную.
+#
+# Образ и тег задаются оверлеем (overlays/home), чтобы CI мог обновлять
+# только его.
+namespace: dns-knot
+
+resources:
+  - serviceaccount.yaml
+  - rbac.yaml
+  - clusterrole.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress-local.yaml

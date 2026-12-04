@@ -2,6 +2,63 @@
 
 Формат: [семвер] — дата, затем список изменений. Новые записи добавляйте **вверх** файла.
 
+## [0.4.18] — 2026-12-04
+
+### CI/CD (Woodpecker) и GitOps (Flux)
+
+- **`.woodpecker/build.yml`** — kaniko-сборка `dnsadmin` и `dns-agent` при push
+  в `main`; теги `sha-<7>` и `latest`, пуш через внутренний сервис Gitea.
+- **`.woodpecker/deploy.yml`** — публикация `deploy/k8s/*` в GitOps-репозиторий
+  `pelixm/fluxcd` (`apps/dns-knot-admin`) с подстановкой тега образа.
+- **`.woodpecker/mirror.yml`** — ручное зеркалирование базовых образов
+  (`node`, `knot`, `alpine`, `golang`, `python`, CI-инструменты) в свой реестр.
+- **`.woodpecker/lint.yml`** — pytest и guard'ы на структуру манифестов/пайплайнов.
+- **`scripts/ci/registry.sh`**, **`scripts/ci/docker-config.sh`** — определение
+  реестра/тега и authfile для Kaniko.
+- **`deploy/`** (новый каталог, больше не в .gitignore): `k8s/base` +
+  `k8s/overlays/home` (Kustomize) и `flux/` (Flux Kustomization).
+- **Dockerfile / agent/Dockerfile** — базовые образы через `ARG`
+  (`NODE_IMAGE`, `KNOT_IMAGE`, `GO_IMAGE`, `ALPINE_IMAGE`), чтобы сборка могла
+  не зависеть от docker.io.
+- **`docs/ci-cd-flux.md`** — схема CI/CD, секреты Woodpecker, prerequisites
+  Flux и переезд с ручного деплоя.
+- **`db.startup_backup()`** — идемпотентен по `sha256` (не дублирует версии,
+  оставшиеся с ручного деплоя) и не падает без `MASTER_ENCRYPTION_KEY`:
+  зоны импортируются, TSIG пропускается до появления ключа.
+
+### Исправления
+
+- **`routers/tsig_keys.py`** — восстановлена схема `CreateBody` (была потеряна
+  при выделении роутеров, из-за чего `POST /api/tsig-keys` отдавал 422) и
+  сериализация `sqlite3.Row` в `GET /api/tsig-keys`.
+- **`routers/zones.py`** — `DELETE` больше не маскирует `status` полем
+  `status: ok` из ответа ConfigMap (было видно `ok` вместо `soft_deleted`).
+- Тесты снова полностью зелёные (158).
+
+### Авто-бэкап зон по таймеру (`dnsadmin`)
+
+- **`backend/app/poller.py`** — фоновый поллер: читает `*.zone` из ConfigMap primary,
+  сравнивает `sha256` с последней версией в `zone_versions` и при отличии создаёт
+  снапшот (`source='poller'`). Дополнительно опрашивает SOA serial по UDP и
+  отмечает drift «ConfigMap ↔ DNS».
+- **Интервал**: `AUTO_BACKUP_INTERVAL` (сек, по умолчанию `3600`),
+  вкл/выкл — `AUTO_BACKUP_ENABLED`, лимит версий — `ZONE_VERSIONS_LIMIT` (по умолчанию `100`).
+- **`db.py`** — `list_versions()`, `get_version()`, `delete_version()`,
+  `enforce_version_limit()`, `versions_stats()`; `create_version()` теперь
+  применяет лимит и обновляет `zones.serial`.
+- **API** (`backend/app/routers/backup.py`):
+  `GET/POST /api/backup/status|run`, `GET /api/backup/export-all`,
+  `GET /api/zones/{zone}/versions`, `GET .../versions/{id}`,
+  `GET .../versions/{id}/export`, `DELETE .../versions/{id}`,
+  `POST .../versions/{id}/restore`.
+- **UI**: вкладка «История» в редакторе зоны (список версий, просмотр, восстановление,
+  удаление) и карточка «Авто-бэкап зон» на главной странице (статус, ручной запуск,
+  счётчики, SOA drift).
+- **Манифесты**: `AUTO_BACKUP_*` и `ZONE_VERSIONS_LIMIT` в `k8s/80-dnsadmin-deployment.example.yaml`,
+  шаблоне `80-dnsadmin-deployment.yaml`, `k8s_templates/answers/example.env`,
+  `init-answers.sh` и `build.sh`.
+- **Тесты**: `backend/tests/test_backup.py` (21 тест).
+
 ## [0.2.0] — 2026-04-19
 
 ### Редактор `knot.conf` (dnsadmin)

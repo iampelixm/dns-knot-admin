@@ -254,6 +254,11 @@ PY
 )"
 export KNOT_INSTANCES="$KNOT_INSTANCES_JSON"
 
+# ── Авто-бэкап зон (периодический poller в dnsadmin) ───────────────────────────
+export AUTO_BACKUP_ENABLED="${AUTO_BACKUP_ENABLED:-true}"
+export AUTO_BACKUP_INTERVAL="${AUTO_BACKUP_INTERVAL:-3600}"
+export ZONE_VERSIONS_LIMIT="${ZONE_VERSIONS_LIMIT:-100}"
+
 # ── DNS01-переменные ───────────────────────────────────────────────────────────
 if [[ "$DNS01" == "yes" ]]; then
   export ACME_EMAIL="${ACME_EMAIL:-admin@$INGRESS_HOST}"

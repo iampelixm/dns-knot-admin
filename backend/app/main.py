@@ -43,6 +43,8 @@ from app.routers import tsig_keys as _tsig_keys_router
 from app.routers import zones as _zones_router
 from app.routers import dns_servers as _dns_servers_router
 from app.routers import zone_servers as _zone_servers_router
+from app.routers import backup as _backup_router
+from app import poller as _poller
 
 _settings = _Settings()
 logger = logging.getLogger(__name__)
@@ -88,12 +90,12 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 app = FastAPI(
     title="dnsadmin",
-    version="0.4.12",
+    version="0.4.18",
     description=(
         "Управление DNS-зонами Knot DNS в Kubernetes. "
         "JWT-аутентификация, редактор зон, управление TSIG-ключами, "
         "синхронизация secondary, DNSSEC, Ingress-мастер, "
-        "cert-manager webhook DNS-01."
+        "cert-manager webhook DNS-01, авто-бэкап зон по таймеру."
     ),
     contact={"name": "Alexander Semenov", "url": "https://summer-site.ru"},
     license_info={"name": "MIT", "url": "https://opensource.org/licenses/MIT"},
@@ -102,6 +104,7 @@ app.include_router(_tsig_keys_router.router)
 app.include_router(_zones_router.router)
 app.include_router(_dns_servers_router.router)
 app.include_router(_zone_servers_router.router)
+app.include_router(_backup_router.router)
 
 
 def get_clients():
@@ -520,13 +523,28 @@ async def startup():
             result = _db.startup_backup(zone_files, knot_conf, tsig_keys_data)
             if result["status"] == "ok":
                 logger.info(
-                    "startup_backup: zones=%d versions=%d tsig_keys=%d",
+                    "startup_backup: zones=%d versions=%d tsig_keys=%d skipped=%d",
                     result["zones_imported"],
                     result["versions_imported"],
                     result["tsig_keys_imported"],
+                    result.get("tsig_keys_skipped", 0),
                 )
         except Exception:
             logger.warning("startup_backup skipped (not in cluster?):\n%s", traceback.format_exc())
+
+    # Периодическая проверка изменений зон и авто-бэкап в zone_versions.
+    try:
+        _poller.start()
+    except Exception:  # noqa: BLE001
+        logger.exception("auto-backup: не удалось запустить поллер")
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    try:
+        await _poller.stop()
+    except Exception:  # noqa: BLE001
+        logger.debug("auto-backup: остановка поллера", exc_info=True)
 
 
 @app.get("/health")

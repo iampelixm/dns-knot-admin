@@ -90,7 +90,7 @@
             <el-button @click="validateText" :loading="validateLoading">Проверить синтаксис</el-button>
             <el-button type="success" @click="saveZone" :loading="saving">Сохранить и перезагрузить Knot</el-button>
           </div>
-          <div v-else-if="activeTab !== 'dnssec'" class="form-actions">
+          <div v-else-if="activeTab !== 'dnssec' && activeTab !== 'history'" class="form-actions">
             <el-button @click="syncFormFromText" :loading="formLoading">Загрузить поля из текста</el-button>
             <el-button @click="applyFormToText" :loading="renderLoading">Перенести в текст (без сохранения)</el-button>
             <el-button type="success" @click="saveFromForm" :loading="formSaving">Сохранить из формы</el-button>
@@ -428,8 +428,58 @@
               <el-input v-else v-model="content" type="textarea" :rows="24" readonly class="mono" />
             </el-space>
           </el-tab-pane>
+
+          <el-tab-pane label="История" name="history">
+            <el-card shadow="never">
+              <template #header>
+                <div style="display:flex;align-items:center;justify-content:space-between">
+                  <span>Версии зоны (авто-бэкап)</span>
+                  <el-button size="small" :loading="versionsLoading" @click="loadVersions">Обновить</el-button>
+                </div>
+              </template>
+              <p class="muted small-p" style="margin:0 0 8px">
+                Поллер сохраняет снапшот, когда содержимое зоны в ConfigMap отличается от последней
+                версии в БД (источник <code>poller</code>). Хранится последних {{ versionsLimit }} версий.
+              </p>
+              <el-table :data="versionRows" border size="small" v-loading="versionsLoading" empty-text="Версий пока нет">
+                <el-table-column label="ID" prop="id" width="70" align="center" />
+                <el-table-column label="Serial" prop="serial" width="120">
+                  <template #default="{ row }"><span class="mono-small">{{ row.serial }}</span></template>
+                </el-table-column>
+                <el-table-column label="Источник" prop="source" width="100" align="center" />
+                <el-table-column label="Создана" prop="created_at" width="180" />
+                <el-table-column label="Размер" width="90" align="right">
+                  <template #default="{ row }">{{ (row.size / 1024).toFixed(1) }} КБ</template>
+                </el-table-column>
+                <el-table-column label="Действия" min-width="220">
+                  <template #default="{ row }">
+                    <el-button size="small" @click="showVersion(row)">Просмотр</el-button>
+                    <el-button
+                      size="small"
+                      type="warning"
+                      :loading="versionRestoring === row.id"
+                      @click="restoreVersion(row)"
+                    >Восстановить</el-button>
+                    <el-button size="small" type="danger" link @click="removeVersion(row)">Удалить</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </el-card>
+          </el-tab-pane>
         </el-tabs>
       </div>
+
+      <el-dialog v-model="versionDialogVisible" :title="`Версия ${versionDialogId}`" width="820px">
+        <el-input v-model="versionDialogContent" type="textarea" :rows="26" readonly class="mono" />
+        <template #footer>
+          <el-button @click="versionDialogVisible = false">Закрыть</el-button>
+          <el-button
+            type="warning"
+            :disabled="!versionDialogId"
+            @click="restoreVersion({ id: versionDialogId })"
+          >Восстановить эту версию</el-button>
+        </template>
+      </el-dialog>
 
       <CreateZoneDialog
         v-model:visible="createDialogVisible"
@@ -503,6 +553,10 @@ import {
   fetchFollowerInfo,
   fetchDnsServers,
   replaceZoneServers,
+  fetchZoneVersions,
+  fetchZoneVersion,
+  deleteZoneVersion,
+  restoreZoneVersion,
   type DnsHealthResponse,
   type DnsServer,
   type DnssecDsResponse,
@@ -529,7 +583,7 @@ const loading = ref(false);
 const saving = ref(false);
 const createDialogVisible = ref(false);
 
-const activeTab = ref<"records" | "soa" | "ns" | "dnssec" | "servers" | "text">("records");
+const activeTab = ref<"records" | "soa" | "ns" | "dnssec" | "servers" | "text" | "history">("records");
 const formModel = reactive<ZoneFormModel>(emptyZoneForm());
 const formLoading = ref(false);
 const formSaving = ref(false);
@@ -683,6 +737,86 @@ const dsDialogHint = ref("");
 
 const followerOf = ref<string | null>(null);
 const unfollowLoading = ref(false);
+
+// --- История версий / авто-бэкап ---
+const versionsLimit = 100;
+const versionsLoading = ref(false);
+const versionRows = ref<Array<{ id: number; serial: number; source: string; created_at: string; size: number }>>([]);
+const versionRestoring = ref<number | null>(null);
+const versionDialogVisible = ref(false);
+const versionDialogId = ref(0);
+const versionDialogContent = ref("");
+
+async function loadVersions() {
+  if (!selectedZone.value) return;
+  versionsLoading.value = true;
+  try {
+    const data = await fetchZoneVersions(selectedZone.value, versionsLimit);
+    versionRows.value = data.versions;
+  } catch (e) {
+    ElMessage.error(messageFromAxios(e, "Не удалось загрузить историю версий"));
+  } finally {
+    versionsLoading.value = false;
+  }
+}
+
+async function showVersion(row: { id: number }) {
+  if (!selectedZone.value) return;
+  versionDialogId.value = row.id;
+  versionDialogContent.value = "";
+  versionDialogVisible.value = true;
+  try {
+    const data = await fetchZoneVersion(selectedZone.value, row.id);
+    versionDialogContent.value = data.version.content;
+  } catch (e) {
+    ElMessage.error(messageFromAxios(e, "Не удалось загрузить версию"));
+  }
+}
+
+async function restoreVersion(row: { id: number }) {
+  if (!selectedZone.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `Пролить версию ${row.id} в ConfigMap и перезапустить Knot? Текущее состояние зоны будет заменено.`,
+      "Восстановление версии",
+      { confirmButtonText: "Восстановить", cancelButtonText: "Отмена", type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  versionRestoring.value = row.id;
+  try {
+    await restoreZoneVersion(selectedZone.value, row.id);
+    ElMessage.success("Версия восстановлена, Knot перезапущен");
+    versionDialogVisible.value = false;
+    await loadZone();
+    await loadVersions();
+  } catch (e) {
+    ElMessage.error(messageFromAxios(e, "Не удалось восстановить версию"));
+  } finally {
+    versionRestoring.value = null;
+  }
+}
+
+async function removeVersion(row: { id: number }) {
+  if (!selectedZone.value) return;
+  try {
+    await ElMessageBox.confirm(`Удалить версию ${row.id}?`, "Удаление версии", {
+      confirmButtonText: "Удалить",
+      cancelButtonText: "Отмена",
+      type: "warning",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await deleteZoneVersion(selectedZone.value, row.id);
+    ElMessage.success("Версия удалена");
+    await loadVersions();
+  } catch (e) {
+    ElMessage.error(messageFromAxios(e, "Не удалось удалить версию"));
+  }
+}
 
 async function fetchSyncStatus() {
   syncLoading.value = true;
@@ -1159,6 +1293,9 @@ watch(activeTab, (tab) => {
   if (tab === "servers") {
     loadZoneRoles();
   }
+  if (tab === "history") {
+    loadVersions();
+  }
 });
 
 watch(selectedZone, () => {
@@ -1166,6 +1303,9 @@ watch(selectedZone, () => {
   rolesDirty.value = false;
   rolesHint.value = "";
   roleSourceNote.value = "";
+  if (activeTab.value === "history") {
+    loadVersions();
+  }
 });
 
 onMounted(async () => {

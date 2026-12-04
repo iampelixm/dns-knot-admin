@@ -1,0 +1,48 @@
+# Наполнение своего реестра базовыми образами для dnsadmin.
+#
+# Задача: сборка dnsadmin не должна ходить в docker.io. Что тянут
+# Dockerfile'ы, зеркалируется здесь. Запускать вручную и при обновлении
+# версий: Woodpecker -> репозиторий -> Pipelines -> mirror -> Run.
+#
+# Пуш идёт в PUSH_PREFIX (внутренний сервис Gitea по HTTP): у Traefik
+# readTimeout 60s, крупные слои обрываются `504 Gateway Timeout`.
+# Копируем только linux/amd64 — все ноды x86_64, `--all` удваивает трафик.
+#
+# В командах — только «доллар + имя» без фигурных скобок (см. build.yml).
+when:
+  - event: manual
+
+steps:
+  - name: mirror-images
+    image: quay.io/skopeo/stable:v1.17
+    environment:
+      REGISTRY_PUSH_TOKEN:
+        from_secret: registry-push-key
+    commands:
+      - eval "$(sh scripts/ci/registry.sh)"
+      - sh scripts/ci/docker-config.sh /tmp/auth.json
+      - |
+        DEST_TLS=
+        if [ "$PUSH_INSECURE" = 1 ]; then DEST_TLS="--dest-tls-verify=false"; fi
+        mirror() {
+          src="$1"; name="$2"
+          echo "== $src -> $PUSH_PREFIX/$name =="
+          skopeo copy --override-os linux --override-arch amd64 \
+            $DEST_TLS --dest-authfile=/tmp/auth.json \
+            "docker://$src" "docker://$PUSH_PREFIX/$name"
+        }
+
+        # Frontend-стадия Dockerfile (ARG NODE_IMAGE).
+        mirror docker.io/library/node:22-alpine    node:22-alpine
+        # Runtime-стадия Dockerfile (ARG KNOT_IMAGE).
+        mirror docker.io/cznic/knot:3.4            knot:3.4
+
+        # Runtime dns-agent/Dockerfile.
+        mirror docker.io/library/alpine:3.20       alpine:3.20
+        mirror docker.io/library/golang:1.22-alpine golang:1.22-alpine
+
+        # CI-инструменты.
+        mirror gcr.io/kaniko-project/executor:v1.23.2-debug \
+               kaniko-executor:v1.23.2-debug
+        mirror quay.io/skopeo/stable:v1.17         skopeo:v1.17
+        mirror docker.io/library/python:3.12-slim  python:3.12-slim

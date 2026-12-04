@@ -170,6 +170,13 @@ for z in "${ZONE_FILES[@]}"; do echo "  $(basename "$z")"; done
 answer ZONE_DIR "Дополнительный каталог zone-файлов (Enter = из компонента)" ""
 answer DEFAULT_ZONE "Зона по умолчанию" "${DEFAULT_ZONE:-$(basename "${ZONE_FILES[0]}" .zone 2>/dev/null || echo k3s.local)}"
 
+# ── 8. Авто-бэкап зон ──────────────────────────────────────────────────────────
+echo ""
+info "Авто-бэкап зон (проверка изменений и версии в SQLite):"
+answer_yn AUTO_BACKUP_ENABLED "Включить периодическую проверку зон?" yes
+answer AUTO_BACKUP_INTERVAL "Интервал проверки, секунд" "3600"
+answer ZONE_VERSIONS_LIMIT "Сколько последних версий хранить на зону" "100"
+
 # ── Итог ───────────────────────────────────────────────────────────────────────
 echo ""
 success "Ответы сохранены: $ANSWERS_FILE"

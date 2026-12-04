@@ -1,0 +1,31 @@
+# Домашний кластер (k3s, master.cluster.summersite.ru).
+#
+# Всё, что отличается от базового набора: домен/TLS, привязка к ноде master
+# (там hostPath с SQLite dnsadmin) и тег образа.
+#
+# Тег проставляет CI: .woodpecker/deploy.yml копирует deploy/k8s/* в
+# GitOps-репозиторий pelixm/fluxcd (apps/dns-knot-admin) и подставляет
+# <registry>/<owner>/<image>:<sha> в строку с маркером `# ci-tag`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: dns-knot
+
+resources:
+  - ../../base
+  - ingress.yaml
+  - certificate.yaml
+
+images:
+  - name: dnsadmin
+    # Стартовый тег — образ, который уже есть в реестре. Первый прогон CI
+    # заменит его на sha-<7> (строка помечена `# ci-tag`).
+    newName: git.summer-site.ru/pelixm/dnsadmin
+    newTag: 0.4.17  # ci-tag
+
+patches:
+  # SQLite dnsadmin и TLS-секреты лежат на master; там же local-path.
+  - path: master-node.yaml
+    target:
+      kind: Deployment
+      name: dnsadmin

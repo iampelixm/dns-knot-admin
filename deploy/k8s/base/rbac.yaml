@@ -1,0 +1,38 @@
+# Права dnsadmin в namespace dns-knot:
+#  - читать поды (поиск IP Knot для DNS-проб);
+#  - читать/патчить ConfigMap (zone-файлы и knot.conf);
+#  - патчить Deployment (перезапуск Knot после изменений);
+#  - читать/обновлять Secret knot-axfr (AXFR-фрагмент TSIG).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dnsadmin
+  namespace: dns-knot
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["knot-axfr"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dnsadmin
+  namespace: dns-knot
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dnsadmin
+subjects:
+  - kind: ServiceAccount
+    name: dnsadmin
+    namespace: dns-knot

@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dnsadmin-summer-site
+  namespace: dns-knot
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-dns
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: dnsadmin.summer-site.ru
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dnsadmin
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - dnsadmin.summer-site.ru
+      secretName: dnsadmin-dnsadmin.summer-site.ru-tls

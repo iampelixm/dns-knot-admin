@@ -182,6 +182,61 @@
           </el-card>
         </el-col>
       </el-row>
+
+      <el-card shadow="never" class="backup-card">
+        <template #header>
+          <div class="card-header">
+            <span class="card-title">Авто-бэкап зон</span>
+            <el-tag
+              size="small"
+              :type="backup?.auto_backup.enabled ? 'success' : 'info'"
+              effect="plain"
+            >{{ backup?.auto_backup.enabled ? 'включён' : 'выключен' }}</el-tag>
+            <span class="muted small-p" style="margin-left:auto;margin-right:8px">
+              <template v-if="backup">
+                интервал {{ backup.auto_backup.interval }} с ·
+                последняя проверка: {{ backup.auto_backup.last_run_at || 'ещё не было' }}
+              </template>
+              <template v-else>загрузка…</template>
+            </span>
+            <el-button size="small" :loading="backupRunLoading" @click="runBackup">Проверить сейчас</el-button>
+          </div>
+        </template>
+        <template v-if="backup">
+          <el-space wrap>
+            <el-tag type="info" effect="plain">версий: {{ backup.versions.versions }}</el-tag>
+            <el-tag type="info" effect="plain">зон в истории: {{ backup.versions.zones }}</el-tag>
+            <el-tag type="info" effect="plain">
+              размер: {{ (backup.versions.bytes / 1024).toFixed(1) }} КБ
+            </el-tag>
+            <el-tag v-if="backup.auto_backup.last_status === 'error'" type="danger">
+              ошибка: {{ backup.auto_backup.last_error }}
+            </el-tag>
+            <el-tag v-else-if="backup.auto_backup.last_changed.length" type="success">
+              изменено зон: {{ backup.auto_backup.last_changed.length }}
+            </el-tag>
+            <el-tag v-else-if="backup.auto_backup.last_run_at" type="info" effect="plain">
+              изменений нет
+            </el-tag>
+          </el-space>
+          <el-alert
+            v-if="driftZones.length"
+            type="warning"
+            :closable="false"
+            show-icon
+            style="margin-top:10px"
+            :title="`SOA drift: ${driftZones.join(', ')} — serial в ConfigMap не совпадает с ответом DNS`"
+          />
+          <div v-if="backup.auto_backup.last_changed.length" style="margin-top:10px">
+            <el-tag
+              v-for="c in backup.auto_backup.last_changed"
+              :key="c.zone"
+              size="small"
+              style="margin-right:6px"
+            >{{ c.zone }} (serial {{ c.serial }})</el-tag>
+          </div>
+        </template>
+      </el-card>
     </el-main>
     <AppFooter />
   </el-container>
@@ -211,6 +266,9 @@ import {
   type ZoneSyncEntry,
   type ZoneServerStatus,
   type KnotInstance,
+  type BackupStatusResponse,
+  fetchBackupStatus,
+  runBackupNow,
 } from "../api/client";
 import { messageFromAxios } from "../utils/dns";
 
@@ -310,6 +368,44 @@ function serverTooltip(srv: ZoneServerStatus, primarySerial: number | null): str
   return `${srv.label}: статус неизвестен`;
 }
 
+// ---- Auto-backup status ----
+const backup = ref<BackupStatusResponse | null>(null);
+const backupRunLoading = ref(false);
+
+const driftZones = computed(() => {
+  const drift = backup.value?.auto_backup.soa_drift ?? {};
+  return Object.entries(drift)
+    .filter(([, v]) => v.drift)
+    .map(([zone]) => zone);
+});
+
+async function loadBackup() {
+  try {
+    backup.value = await fetchBackupStatus();
+  } catch (e) {
+    ElMessage.error(messageFromAxios(e, "Не удалось получить статус авто-бэкапа"));
+  }
+}
+
+async function runBackup() {
+  backupRunLoading.value = true;
+  try {
+    const res = await runBackupNow();
+    if (res.status === "busy") {
+      ElMessage.info("Проверка уже выполняется");
+    } else if (res.status === "error") {
+      ElMessage.error(`Ошибка проверки: ${res.error}`);
+    } else {
+      ElMessage.success(res.changed?.length ? `Создано версий: ${res.changed.length}` : "Изменений нет");
+    }
+    await loadBackup();
+  } catch (e) {
+    ElMessage.error(messageFromAxios(e, "Не удалось выполнить проверку"));
+  } finally {
+    backupRunLoading.value = false;
+  }
+}
+
 // ---- Create zone ----
 const createDialogVisible = ref(false);
 
@@ -330,7 +426,7 @@ function logout() {
 // ---- Lifecycle ----
 onMounted(async () => {
   try {
-    await Promise.all([loadZones(), loadHealth(), loadSync()]);
+    await Promise.all([loadZones(), loadHealth(), loadSync(), loadBackup()]);
     healthTimer = setInterval(loadHealth, 30000);
   } catch {
     ElMessage.error("Нет доступа к API");

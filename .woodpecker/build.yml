@@ -1,0 +1,64 @@
+# Образы dnsadmin и dns-agent.
+#
+# Домашний CI (ci.summer-site.ru). Сборка kaniko: не нужен docker.sock,
+# privileged и доступ к слоям хоста.
+#
+# ВАЖНО про синтаксис Woodpecker (проверено на dtel-teledom):
+# переменные вида «доллар + фигурные скобки» подставляются ДО запуска шага,
+# и незнакомые имена заменяются пустой строкой. Поэтому в командах — только
+# «доллар + имя»: их раскрывает shell. Скобочную форму нельзя писать даже
+# в комментариях внутри commands:, парсер падает с "unable to parse variable
+# name".
+#
+# Секреты (Settings -> Secrets репозитория):
+#   registry-push-key — токен Gitea write:package (пуш образов и pull шаговых)
+#
+# Теги: sha-<7> на каждом push в main; при git-теге v* — сам тег.
+# latest двигается на каждом push в main (Deployment в базовом наборе это не
+# использует: Flux фиксирует immutable sha-тег, см. deploy.yml).
+when:
+  - event: push
+    branch: main
+
+steps:
+  - name: build-dnsadmin
+    image: git.summer-site.ru/pelixm/kaniko-executor:v1.23.2-debug
+    environment:
+      REGISTRY_PUSH_TOKEN:
+        from_secret: registry-push-key
+    commands:
+      - eval "$(sh scripts/ci/registry.sh)"
+      - sh scripts/ci/docker-config.sh
+      - |
+        INSECURE=
+        if [ "$PUSH_INSECURE" = 1 ]; then INSECURE="--insecure --insecure-pull"; fi
+        /kaniko/executor \
+          --dockerfile=Dockerfile --context=dir://$(pwd) \
+          --build-arg NODE_IMAGE="$PUSH_PREFIX/node:22-alpine" \
+          --build-arg KNOT_IMAGE="$PUSH_PREFIX/knot:3.4" \
+          --destination="$PUSH_PREFIX/dnsadmin:$TAG" \
+          --destination="$PUSH_PREFIX/dnsadmin:latest" \
+          $INSECURE \
+          --cache=true --cache-repo="$PUSH_PREFIX/cache-dnsadmin" \
+          --snapshot-mode=redo --compressed-caching=false
+
+  - name: build-dns-agent
+    image: git.summer-site.ru/pelixm/kaniko-executor:v1.23.2-debug
+    environment:
+      REGISTRY_PUSH_TOKEN:
+        from_secret: registry-push-key
+    commands:
+      - eval "$(sh scripts/ci/registry.sh)"
+      - sh scripts/ci/docker-config.sh
+      - |
+        INSECURE=
+        if [ "$PUSH_INSECURE" = 1 ]; then INSECURE="--insecure --insecure-pull"; fi
+        /kaniko/executor \
+          --dockerfile=agent/Dockerfile --context=dir://$(pwd)/agent \
+          --build-arg GO_IMAGE="$PUSH_PREFIX/golang:1.22-alpine" \
+          --build-arg ALPINE_IMAGE="$PUSH_PREFIX/alpine:3.20" \
+          --destination="$PUSH_PREFIX/dns-agent:$TAG" \
+          --destination="$PUSH_PREFIX/dns-agent:latest" \
+          $INSECURE \
+          --cache=true --cache-repo="$PUSH_PREFIX/cache-dns-agent" \
+          --snapshot-mode=redo --compressed-caching=false

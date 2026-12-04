@@ -29,17 +29,20 @@ uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
 
 ## Сборка и публикация образа
 
-Укажите **свой** реестр и имя образа. Версия в теге обычно совпадает с полем `version` в `package.json`.
+Управляется CI (Woodpecker) → Flux, подробности в **[docs/ci-cd-flux.md](docs/ci-cd-flux.md)**.
+Коротко: push в `main` собирает `dnsadmin` и `dns-agent` (kaniko) и публикует
+тег в GitOps-репозиторий `pelixm/fluxcd`; Flux применяет `apps/dns-knot-admin`.
+
+Ручная сборка (без CI):
 
 ```bash
-export REGISTRY=<your-registry.example.com>
-export IMAGE=<your-namespace/dnsadmin>
-ver=$(node -p "require('./package.json').version")
-docker build -t "${REGISTRY}/${IMAGE}:${ver}" .
-docker push "${REGISTRY}/${IMAGE}:${ver}"
+docker build -t "${REGISTRY}/dnsadmin:$(node -p "require('./package.json').version")" .
+docker build -t "${REGISTRY}/dns-agent:$(node -p "require('./package.json').version")" -f agent/Dockerfile agent
+docker push ...
 ```
 
-Скрипты автоматизации — в родительском каталоге `configs/dns-knot/scripts/`; переменные реестра — в `scripts/dnsadmin-env.sh`.
+Интерактивный вариант — `scripts/build.sh` + `scripts/push.sh` (создают
+`build.local.conf`, в git не попадает).
 
 `imagePullSecrets` задаётся в манифесте Deployment (см. `k8s/80-dnsadmin-deployment.example.yaml` и `k8s/registry-pull-secret.howto.yaml`).
 

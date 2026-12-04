@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     tsig_poll_interval: int = 3600
     zone_versions_limit: int = 100
 
+    # Периодическая проверка зон и авто-бэкап версий в SQLite.
+    auto_backup_enabled: bool = True
+    auto_backup_interval: int = 3600  # сек; столько ждать между проверками
+    auto_backup_soa_timeout: float = 2.0
+
     jwt_secret: str = ""
     admin_username: str = "admin"
     admin_password: str = "change-me"

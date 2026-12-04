@@ -2,6 +2,21 @@
 
 ## Активные задачи
 
+### ✅ CI/CD: Woodpecker + Flux (high)
+Сборка и публикация образов, GitOps-деплой dnsadmin.
+
+- [x] `.woodpecker/build.yml` — kaniko: `dnsadmin` + `dns-agent`, теги `sha-*`/`latest`
+- [x] `.woodpecker/deploy.yml` — автокоммит тега и манифестов в `pelixm/fluxcd`
+- [x] `.woodpecker/mirror.yml` — зеркало базовых образов в свой реестр
+- [x] `.woodpecker/lint.yml` — pytest (158 тестов) + guard'ы
+- [x] `scripts/ci/{registry,docker-config}.sh`
+- [x] `deploy/k8s/{base,overlays/home}` — Kustomize-манифесты dnsadmin
+- [x] `deploy/flux/` — Flux Kustomization; в fluxcd добавлен `apps/dns-knot-admin`
+- [ ] Добавить секрет `cd-push-key` (write:repository) в Woodpecker
+- [ ] Прогнать `mirror.yml` (kaniko, skopeo, python, node, knot, alpine, golang)
+- [ ] `flux reconcile kustomization apps --with-source` и проверить dnsadmin
+- [ ] Добавить `MASTER_ENCRYPTION_KEY` в Secret `dnsadmin-auth`
+
 ### P1: Синхронизация зон между инстансами (critical)
 Зона, добавленная через UI, попадает только в ConfigMap primary (`knot-config`).
 Secondary ConfigMap-ы (`knot-config-ns1`, `knot-config-ns2`) не обновляются —
@@ -44,6 +59,22 @@ Knot генерирует KSK/ZSK автоматически при включе
 - [x] GET /api/zones/export — скачать все zone-файлы + knot.conf tgz
 - [x] POST /api/zones/import — загрузить tgz и импортировать в ConfigMap
 - [x] Кнопки «Экспорт» / «Импорт» в тулбаре редактора зон
+
+### ✅ P3: Авто-бэкап зон по таймеру (high)
+Периодическая проверка изменений зон и снапшоты в SQLite (`zone_versions`).
+
+- [x] Поллер `backend/app/poller.py` — сравнение `sha256` содержимого ConfigMap
+      с последней версией в БД, создание версии `source='poller'`
+- [x] Интервал через `AUTO_BACKUP_INTERVAL` (по умолчанию 3600 с), вкл/выкл —
+      `AUTO_BACKUP_ENABLED`
+- [x] SOA-проба по UDP: детект drift ConfigMap ↔ отвечающий DNS-сервер
+- [x] Лимит хранимых версий `ZONE_VERSIONS_LIMIT` (по умолчанию 100)
+- [x] API: `GET/POST /api/backup/status|run`, `GET /api/backup/export-all`
+- [x] API: `GET /api/zones/{zone}/versions[/{id}]`, `.../export`, `DELETE`,
+      `POST .../restore`
+- [x] UI: вкладка «История» в редакторе зоны (просмотр/восстановление/удаление),
+      карточка «Авто-бэкап зон» на главной
+- [x] Тесты `backend/tests/test_backup.py`
 
 ### P4: ns1 — нода hello в статусе NotReady (low)
 - [ ] Восстановить ноду hello.cluster.summersite.ru или перенести ns1 на другую ноду

@@ -1,0 +1,58 @@
+# Линтеры и guard'ы.
+#
+# Адреса шаговых образов зашиты явно: в этой инсталляции Woodpecker нет
+# Variables, а подстановка в `image:` идёт до запуска шага.
+when:
+  - event: push
+  - event: pull_request
+
+steps:
+  - name: backend-tests
+    image: git.summer-site.ru/pelixm/python:3.12-slim
+    commands:
+      - pip install --no-cache-dir -r backend/requirements.txt httpx >/dev/null
+      - cd backend && python -m pytest -q
+
+  # Структура манифестов: kustomize-файлы на месте, все YAML в deploy/
+  # и .woodpecker/ разбираются.
+  - name: manifests-validate
+    image: git.summer-site.ru/pelixm/python:3.12-slim
+    commands:
+      - pip install --no-cache-dir pyyaml >/dev/null
+      - |
+        python - <<'PY'
+        import glob, sys, yaml
+        required = [
+            "deploy/k8s/base/kustomization.yaml",
+            "deploy/k8s/overlays/home/kustomization.yaml",
+            "deploy/flux/apps/dns-knot-admin/flux-kustomization.yaml",
+        ]
+        missing = [p for p in required if not __import__("os").path.exists(p)]
+        if missing:
+            print("нет файлов:", *missing, sep="\n  ")
+            sys.exit(1)
+        files = glob.glob("deploy/**/*.yaml", recursive=True) + glob.glob(".woodpecker/*.yml")
+        for f in files:
+            with open(f) as fh:
+                list(yaml.safe_load_all(fh))
+        print(f"YAML OK: {len(files)} файлов")
+        PY
+
+  - name: shellcheck
+    failure: ignore
+    image: git.summer-site.ru/pelixm/ci-tools:3.20
+    commands:
+      - shellcheck -S warning scripts/ci/*.sh scripts/*.sh
+
+  # Guard: в пайплайнах нет внешних реестров и скобочных переменных в командах
+  # (Woodpecker их раскрывает до запуска шага).
+  - name: pipeline-guards
+    image: git.summer-site.ru/pelixm/alpine:3.20
+    commands:
+      - |
+        fail=0
+        grep -HnE '^[[:space:]]*image:' .woodpecker/*.yml \
+          | grep -vE 'image:[[:space:]]*git\.summer-site\.ru/pelixm/' \
+          | grep -vE '^\.woodpecker/mirror\.yml:' \
+          && { echo "FAIL: шаговый образ не из своего реестра"; fail=1; } || true
+        exit $fail

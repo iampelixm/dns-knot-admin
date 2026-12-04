@@ -1,0 +1,80 @@
+# Публикация манифестов в GitOps-репозиторий (pelixm/fluxcd) после сборки.
+#
+# Логика (как в dtel-teledom): этот репозиторий — источник истины для
+# k8s-манифестов (deploy/k8s). После успешной сборки пайплайн копирует их в
+# GitOps-репозиторий (apps/dns-knot-admin/) и проставляет тег только что
+# собранного образа dnsadmin. Flux видит коммит и применяет его.
+#
+# Почему через GitOps-репо, а не напрямую kubectl: Flux — единственный, кто
+# пишет в кластер; CI не трогает кластер и не хранит kubeconfig.
+#
+# Доступ к GitOps-репозиторию — секрет `cd-push-key` (Gitea-токен со scope
+# write:repository). Ключ пуша образов (`registry-push-key`, только
+# write:package) сюда не подходит: у него нет прав на git.
+#
+# Переопределить адрес публикации можно переменной окружения шага
+# (DEPLOY_REPO / DEPLOY_BRANCH).
+#
+# В командах — только «доллар + имя» без фигурных скобок: Woodpecker
+# подставляет форму со скобками до запуска шага (см. build.yml).
+when:
+  - event: push
+    branch: main
+
+depends_on: [build]
+
+steps:
+  - name: publish-manifests
+    image: git.summer-site.ru/pelixm/ci-tools:3.20
+    # Woodpecker валидирует секреты ДО запуска шага и роняет конфигурацию
+    # репозитория, если секрет не существует ("secret ... not found").
+    # Если cd-push-key удалить — этот пайплайн нужно отключить целиком.
+    environment:
+      CD_PUSH_TOKEN:
+        from_secret: cd-push-key
+    commands:
+      - |
+        case "$CI_PIPELINE_URL$CI_REPO_REMOTE" in
+          *summer-site*) ;;
+          *) echo "не домашний CI — публикация манифестов пропущена"; exit 0 ;;
+        esac
+        eval "$(sh scripts/ci/registry.sh)"
+        if [ -n "$DEPLOY_REPO" ]; then repo=$DEPLOY_REPO; else repo=git.summer-site.ru/pelixm/fluxcd.git; fi
+        if [ -n "$DEPLOY_BRANCH" ]; then branch=$DEPLOY_BRANCH; else branch=main; fi
+        work=fluxcd
+        dest="$work/apps/dns-knot-admin"
+        repo_url="https://oauth2:$CD_PUSH_TOKEN@$repo"
+
+        if git clone --depth 1 --branch "$branch" "$repo_url" "$work" 2>/dev/null; then
+          echo "клонировано: $repo ($branch)"
+        else
+          rm -rf "$work"
+          git clone --depth 1 "$repo_url" "$work"
+          git -C "$work" checkout -b "$branch" 2>/dev/null || true
+          echo "GitOps-репозиторий пуст — создаю ветку $branch"
+        fi
+
+        # Перезаписываем манифесты приложения; flux-kustomization.yaml и
+        # kustomization.yaml кладём из deploy/flux.
+        rm -rf "$dest/base" "$dest/overlays"
+        mkdir -p "$dest"
+        cp -r deploy/k8s/base deploy/k8s/overlays "$dest/"
+        cp deploy/flux/apps/dns-knot-admin/flux-kustomization.yaml "$dest/"
+        cp deploy/flux/apps/dns-knot-admin/kustomization.yaml "$dest/"
+
+        # Тег обновляем только у строки с маркером `# ci-tag`.
+        sed -i -E "/# ci-tag/s|^([[:space:]]*newTag:).*|\1 $TAG  # ci-tag|" \
+          "$dest/overlays/home/kustomization.yaml"
+        sed -i -E "s|^([[:space:]]*newName:).*/dnsadmin$|\1 $IMAGE_PREFIX/dnsadmin|" \
+          "$dest/overlays/home/kustomization.yaml"
+
+        git -C "$work" config user.name "woodpecker"
+        git -C "$work" config user.email "woodpecker@summer-site.ru"
+        git -C "$work" add -A
+        if git -C "$work" diff --cached --quiet; then
+          echo "манифесты не изменились ($TAG уже опубликован)"
+        else
+          git -C "$work" commit -m "dns-knot-admin: $TAG ($IMAGE_PREFIX)"
+          git -C "$work" push origin "$branch"
+          echo "опубликовано: $IMAGE_PREFIX/dnsadmin:$TAG -> $repo:$dest"
+        fi

@@ -1,0 +1,14 @@
+# dnsadmin работает на master: там hostPath с dnsadmin.db и local-path PVC.
+# Tolerations нужны, потому что master — control-plane нода.
+- op: add
+  path: /spec/template/spec/nodeName
+  value: master.cluster.summersite.ru
+- op: add
+  path: /spec/template/spec/tolerations
+  value:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+    - key: node-role.kubernetes.io/master
+      operator: Exists
+      effect: NoSchedule

@@ -5,6 +5,6 @@ node_modules/
 .env
 .env.*
 !.env.example
-deploy/
+# deploy/ — k8s-манифесты для Flux, они должны быть в git.
 build.local.conf
 backend/.venv/

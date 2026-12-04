@@ -1,0 +1,9 @@
+# GitOps-обёртка приложения dns-knot-admin.
+#
+# Манифесты (base/, overlays/) применяет отдельная Flux Kustomization
+# `dns-knot-admin` (см. flux-kustomization.yaml), поэтому родительский
+# Kustomization `apps` включает только её — так объекты не применяются дважды.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-kustomization.yaml

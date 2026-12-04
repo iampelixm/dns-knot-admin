@@ -1,10 +1,16 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.22-alpine AS builder
+#
+# Образы баз берутся из аргументов, чтобы CI мог тянуть их из своего реестра
+# (см. .woodpecker/mirror.yml) и не зависеть от docker.io.
+ARG GO_IMAGE=golang:1.22-alpine
+ARG ALPINE_IMAGE=alpine:3.20
+
+FROM ${GO_IMAGE} AS builder
 WORKDIR /build
 COPY go.mod main.go ./
 RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o dns-agent .
 
-FROM alpine:3.20
+FROM ${ALPINE_IMAGE}
 RUN apk add --no-cache \
     knot \
     pdns-tools \

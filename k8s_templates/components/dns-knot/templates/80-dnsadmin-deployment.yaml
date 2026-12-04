@@ -65,6 +65,12 @@ spec:
                   key: ADMIN_PASSWORD
             - name: WEBHOOK_GROUP_NAME
               value: '{{WEBHOOK_GROUP_NAME}}'
+            - name: AUTO_BACKUP_ENABLED
+              value: "{{AUTO_BACKUP_ENABLED}}"
+            - name: AUTO_BACKUP_INTERVAL
+              value: "{{AUTO_BACKUP_INTERVAL}}"
+            - name: ZONE_VERSIONS_LIMIT
+              value: "{{ZONE_VERSIONS_LIMIT}}"
           readinessProbe:
             httpGet:
               path: /health

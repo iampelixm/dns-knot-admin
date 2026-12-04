@@ -228,6 +228,35 @@ class TestStartupBackup:
         from app.crypto_utils import decrypt_secret
         assert decrypt_secret(encrypted) == "supersecret"
 
+    def test_existing_zone_versions_not_duplicated(self) -> None:
+        # БД осталась с ручного деплоя: версия уже есть, флага нет.
+        db.create_version("example.com", ZONE_PAREN_SERIAL, 2024090101,
+                          db.sha256sum(ZONE_PAREN_SERIAL), source="poller")
+        result = db.startup_backup({"example.com": ZONE_PAREN_SERIAL}, knot_conf=None)
+
+        assert result["zones_imported"] == 0
+        assert result["versions_imported"] == 0
+        assert len(db.list_versions("example.com")) == 1
+
+    def test_missing_encryption_key_skips_tsig_but_imports_zones(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("MASTER_ENCRYPTION_KEY", raising=False)
+        tsig_data = [
+            {"key_id": "axfr", "algorithm": "hmac-sha256",
+             "secret_plaintext": "secret", "scope": "axfr"},
+        ]
+        result = db.startup_backup(
+            {"example.com": ZONE_PAREN_SERIAL}, knot_conf=None, tsig_keys_data=tsig_data
+        )
+
+        assert result["status"] == "ok"
+        assert result["zones_imported"] == 1
+        assert result["tsig_keys_imported"] == 0
+        assert result["tsig_keys_skipped"] == 1
+        # Флаг не выставлен — при старте с ключом TSIG импортируется повторно.
+        assert db.setting_get("initial_backup_done") is None
+
 
 SAMPLE_ZONE = (
     """$ORIGIN test.com.\n$TTL 3600\n@ IN SOA ns1 admin.test.com (\n"""

@@ -1,0 +1,18 @@
+# Сертификат Let's Encrypt для dnsadmin.summer-site.ru.
+# Выпускается ClusterIssuer'ом letsencrypt-dns (DNS-01 через сам dnsadmin).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dnsadmin-dnsadmin.summer-site.ru-tls
+  namespace: dns-knot
+spec:
+  secretName: dnsadmin-dnsadmin.summer-site.ru-tls
+  dnsNames:
+    - dnsadmin.summer-site.ru
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: letsencrypt-dns
+  usages:
+    - digital signature
+    - key encipherment

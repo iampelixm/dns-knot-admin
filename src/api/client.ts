@@ -239,6 +239,92 @@ export type ZonesSyncStatusResponse = {
   warning?: string;
 };
 
+// --- Zone version history / auto-backup ---
+
+export type ZoneVersionRow = {
+  id: number;
+  zone_name: string;
+  serial: number;
+  checksum: string;
+  source: string;
+  created_at: string;
+  size: number;
+};
+
+export type ZoneVersionsResponse = { zone: string; versions: ZoneVersionRow[] };
+
+export type ZoneVersionResponse = {
+  version: ZoneVersionRow & { content: string };
+};
+
+export type AutoBackupStatus = {
+  enabled: boolean;
+  interval: number;
+  running: boolean;
+  last_run_at: string | null;
+  last_duration_ms: number | null;
+  last_status: string;
+  last_error: string | null;
+  last_changed: Array<{ zone: string; version_id: number; serial: number; size: number }>;
+  last_unchanged: number;
+  last_total: number;
+  soa_drift: Record<
+    string,
+    { ok: boolean; message: string; dns_serial: number | null; cm_serial: number | null; drift?: boolean }
+  >;
+  runs: number;
+};
+
+export type BackupStatusResponse = {
+  auto_backup: AutoBackupStatus;
+  versions: { zones: number; versions: number; bytes: number };
+};
+
+export type BackupRunResponse = {
+  status: string;
+  changed?: Array<{ zone: string; version_id: number; serial: number; size: number }>;
+  unchanged?: number;
+  total?: number;
+  error?: string;
+  message?: string;
+};
+
+export async function fetchZoneVersions(zone: string, limit = 100): Promise<ZoneVersionsResponse> {
+  const { data } = await api.get<ZoneVersionsResponse>(
+    `/api/zones/${encodeURIComponent(zone)}/versions`,
+    { params: { limit } },
+  );
+  return data;
+}
+
+export async function fetchZoneVersion(zone: string, id: number): Promise<ZoneVersionResponse> {
+  const { data } = await api.get<ZoneVersionResponse>(
+    `/api/zones/${encodeURIComponent(zone)}/versions/${id}`,
+  );
+  return data;
+}
+
+export async function deleteZoneVersion(zone: string, id: number): Promise<void> {
+  await api.delete(`/api/zones/${encodeURIComponent(zone)}/versions/${id}`);
+}
+
+export async function restoreZoneVersion(zone: string, id: number): Promise<Record<string, string>> {
+  const { data } = await api.post<Record<string, string>>(
+    `/api/zones/${encodeURIComponent(zone)}/versions/${id}/restore`,
+  );
+  return data;
+}
+
+export async function fetchBackupStatus(): Promise<BackupStatusResponse> {
+  const { data } = await api.get<BackupStatusResponse>("/api/backup/status");
+  return data;
+}
+
+export async function runBackupNow(): Promise<BackupRunResponse> {
+  const { data } = await api.post<BackupRunResponse>("/api/backup/run");
+  return data;
+}
+
 export type KnotConfModel = {
   server: Record<string, string>;
   include: string;
