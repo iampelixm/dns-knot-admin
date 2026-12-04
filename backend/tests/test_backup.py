@@ -251,3 +251,39 @@ class TestPollerHelpers:
         assert poller._interval() == 60
         monkeypatch.setenv("AUTO_BACKUP_INTERVAL", "not-a-number")
         assert poller._interval() == 3600
+
+
+class TestSoaDrift:
+    """Knot (serial-policy: increment) сам поднимает serial.
+
+    Значит dns_serial >= cm_serial — норма. Проблема только если DNS ниже.
+    """
+
+    def _patch(self, monkeypatch: pytest.MonkeyPatch, dns_serial: int | None, ok: bool = True):
+        monkeypatch.setattr("app.main._knot_dns_reachable_host", lambda: "127.0.0.1")
+        monkeypatch.setattr(
+            poller,
+            "query_soa_serial",
+            lambda host, zone, port, timeout: (ok, dns_serial, "msg"),
+        )
+
+    def test_equal_serial_is_not_drift(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._patch(monkeypatch, 2024010101)
+        res = poller._check_soa(["example.com"], {"example.com": 2024010101})
+        assert res["example.com"]["drift"] is False
+
+    def test_greater_dns_serial_is_not_drift(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # increment-политика Knot: после загрузки serial стал на 1 больше.
+        self._patch(monkeypatch, 2024010102)
+        res = poller._check_soa(["example.com"], {"example.com": 2024010101})
+        assert res["example.com"]["drift"] is False
+
+    def test_lower_dns_serial_is_drift(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._patch(monkeypatch, 2024010100)
+        res = poller._check_soa(["example.com"], {"example.com": 2024010101})
+        assert res["example.com"]["drift"] is True
+
+    def test_failed_probe_is_not_drift(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._patch(monkeypatch, None, ok=False)
+        res = poller._check_soa(["example.com"], {"example.com": 2024010101})
+        assert res["example.com"]["drift"] is False

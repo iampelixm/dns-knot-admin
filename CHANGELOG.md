@@ -39,8 +39,9 @@
 
 - **`backend/app/poller.py`** — фоновый поллер: читает `*.zone` из ConfigMap primary,
   сравнивает `sha256` с последней версией в `zone_versions` и при отличии создаёт
-  снапшот (`source='poller'`). Дополнительно опрашивает SOA serial по UDP и
-  отмечает drift «ConfigMap ↔ DNS».
+  снапшот (`source='poller'`). Дополнительно опрашивает SOA serial по UDP:
+  «отставанием» считается только `dns_serial < cm_serial` (Knot с
+  `serial-policy: increment` сам увеличивает serial — это норма).
 - **Интервал**: `AUTO_BACKUP_INTERVAL` (сек, по умолчанию `3600`),
   вкл/выкл — `AUTO_BACKUP_ENABLED`, лимит версий — `ZONE_VERSIONS_LIMIT` (по умолчанию `100`).
 - **`db.py`** — `list_versions()`, `get_version()`, `delete_version()`,

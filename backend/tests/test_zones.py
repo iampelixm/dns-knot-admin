@@ -27,6 +27,21 @@ def _patch_env(monkeypatch: pytest.MonkeyPatch) -> None:
     os.unlink(tmp)
 
 
+@pytest.fixture(autouse=True)
+def _no_cluster(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Тесты не должны зависеть от kubeconfig: DELETE ходит в K8s API.
+
+    `_delete_zone_from_knot` при пустом ConfigMap вернёт
+    `zone_not_found_in_cm`, а тесты проверяют только статус удаления в БД.
+    """
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr(
+        "app.main.get_clients",
+        lambda: (MagicMock(), MagicMock()),
+    )
+
+
 @pytest.fixture
 def client() -> TestClient:
     from app.main import app

@@ -67,7 +67,7 @@ Knot генерирует KSK/ZSK автоматически при включе
       с последней версией в БД, создание версии `source='poller'`
 - [x] Интервал через `AUTO_BACKUP_INTERVAL` (по умолчанию 3600 с), вкл/выкл —
       `AUTO_BACKUP_ENABLED`
-- [x] SOA-проба по UDP: детект drift ConfigMap ↔ отвечающий DNS-сервер
+- [x] SOA-проба по UDP: детект отставания зоны (DNS serial < ConfigMap)
 - [x] Лимит хранимых версий `ZONE_VERSIONS_LIMIT` (по умолчанию 100)
 - [x] API: `GET/POST /api/backup/status|run`, `GET /api/backup/export-all`
 - [x] API: `GET /api/zones/{zone}/versions[/{id}]`, `.../export`, `DELETE`,

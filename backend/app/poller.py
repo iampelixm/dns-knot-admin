@@ -111,7 +111,17 @@ def _check_soa(
     zone_names: list[str],
     serials: dict[str, int],
 ) -> dict[str, Any]:
-    """SOA-проба по UDP для каждой зоны; отмечает drift ConfigMap ↔ DNS."""
+    """SOA-проба по UDP для каждой зоны.
+
+    Важно про serial. Knot по умолчанию использует `serial-policy: increment`:
+    при загрузке зоны он сам увеличивает serial, если он не больше текущего.
+    Поэтому нормальная картина — `dns_serial >= cm_serial` (обычно на 1 больше),
+    и это НЕ drift.
+
+    Проблема — обратное: DNS отдаёт serial МЕНЬШЕ, чем в ConfigMap. Значит,
+    изменённая зона ещё не доехала до отвечающего сервера (не перезапущен,
+    не подхватил файл, отдаёт старую копию). Только это и помечаем.
+    """
     result: dict[str, Any] = {}
     try:
         from app.main import _knot_dns_reachable_host
@@ -126,7 +136,7 @@ def _check_soa(
     for zone in zone_names:
         ok, dns_serial, msg = query_soa_serial(host, zone, port=port, timeout=timeout)
         cm_serial = serials.get(zone)
-        drift = bool(ok and cm_serial is not None and dns_serial != cm_serial)
+        drift = bool(ok and dns_serial is not None and cm_serial is not None and dns_serial < cm_serial)
         result[zone] = {
             "ok": ok,
             "message": msg,
@@ -136,7 +146,7 @@ def _check_soa(
         }
         if drift:
             logger.warning(
-                "auto-backup: drift %s — ConfigMap serial=%s, DNS serial=%s",
+                "auto-backup: зона %s отстаёт — ConfigMap serial=%s, DNS serial=%s",
                 zone,
                 cm_serial,
                 dns_serial,

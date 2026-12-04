@@ -225,7 +225,7 @@
             :closable="false"
             show-icon
             style="margin-top:10px"
-            :title="`SOA drift: ${driftZones.join(', ')} — serial в ConfigMap не совпадает с ответом DNS`"
+            :title="`Зоны отстают на сервере: ${driftZones.join(', ')} — SOA serial в DNS меньше, чем в ConfigMap`"
           />
           <div v-if="backup.auto_backup.last_changed.length" style="margin-top:10px">
             <el-tag
