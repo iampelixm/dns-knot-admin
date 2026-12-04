@@ -1663,7 +1663,7 @@ def _apply_zone_update(
     content: str,
     *,
     version_source: str | None = "api",
-) -> Dict[str, str]:
+) -> Dict[str, Any]:
     validate_zone_name(zone_name)
     ok, errs = validate_zonefile(zone_name, content)
     if not ok:
@@ -1696,7 +1696,7 @@ def _apply_zone_update(
 
     notify_sent = _knotc_zone_notify(zone_name)
 
-    result: Dict[str, str] = {
+    result: Dict[str, Any] = {
         "status": "ok",
         "restarted_at": ts,
         "notify_sent": str(notify_sent).lower(),
@@ -1757,7 +1757,7 @@ def upsert_zone_record(
     zone_name: str,
     body: UpsertRecordBody,
     _: Dict[str, Any] = Depends(get_current_user),
-) -> Dict[str, str]:
+) -> Dict[str, Any]:
     """Добавить или обновить одну запись в зоне (по имени + типу).
 
     Автоматически:
@@ -1804,7 +1804,7 @@ def update_zone(
     zone_name: str,
     body: ZoneBody,
     _: Dict[str, Any] = Depends(get_current_user),
-) -> Dict[str, str]:
+) -> Dict[str, Any]:
     """Сохранить zone-файл.
 
     Автоматически добавляется в knot.conf primary и всех secondary.

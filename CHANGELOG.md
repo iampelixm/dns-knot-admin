@@ -33,7 +33,12 @@
   сериализация `sqlite3.Row` в `GET /api/tsig-keys`.
 - **`routers/zones.py`** — `DELETE` больше не маскирует `status` полем
   `status: ok` из ответа ConfigMap (было видно `ok` вместо `soft_deleted`).
-- Тесты снова полностью зелёные (158).
+- **`_apply_zone_update` / `PUT /api/zones/{zone}` / `upsert-record`** — ответ
+  объявлен как `Dict[str, Any]`: `synced_secondaries` — список, и прежняя
+  аннотация `Dict[str, str]` давала 500 (ResponseValidationError).
+- **`tests/conftest.py`** — JWT_SECRET/MASTER_ENCRYPTION_KEY до импорта
+  приложения; `test_zones` не требует kubeconfig (в CI падал).
+- Тесты снова полностью зелёные (162).
 
 ### Авто-бэкап зон по таймеру (`dnsadmin`)
 

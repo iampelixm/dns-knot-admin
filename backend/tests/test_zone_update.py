@@ -168,6 +168,18 @@ class TestApplyZoneUpdateWithChanges:
         core.patch_namespaced_config_map.assert_called_once()
         apps.patch_namespaced_deployment.assert_called_once()
 
+    def test_result_types_match_endpoint_annotation(self) -> None:
+        """`synced_secondaries` — список, `version_id` — строка.
+
+        Раньше эндпоинт был объявлен как Dict[str, str], и FastAPI падал с
+        ResponseValidationError (500) на upsert-record.
+        """
+        result = self._run()
+        assert isinstance(result["synced_secondaries"], list)
+        assert isinstance(result["status"], str)
+        if "version_id" in result:
+            assert isinstance(result["version_id"], str)
+
 
 # ---------------------------------------------------------------------------
 # _knotc_zone_notify
