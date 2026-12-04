@@ -6,6 +6,7 @@
         <nav class="nav-links">
           <router-link class="nav-link" to="/">Зоны</router-link>
           <router-link class="nav-link" to="/dns-servers">DNS-серверы</router-link>
+          <router-link class="nav-link" to="/tsig-keys">TSIG-ключи</router-link>
           <router-link class="nav-link" to="/knot-conf">knot.conf</router-link>
           <router-link class="nav-link" to="/ingress-wizard">Ingress</router-link>
         </nav>
@@ -144,16 +145,28 @@
         </el-col>
       </el-row>
       <el-row :gutter="16">
-        <el-col :span="12">
+        <el-col :span="24">
           <el-form-item label="TSIG-ключ">
-            <el-input v-model="form.tsig_key_id" placeholder="ID ключа (оставьте пустым если не нужен)" />
-          </el-form-item>
-        </el-col>
-        <el-col :span="12">
-          <el-form-item label=" ">
-            <el-checkbox v-model="form.create_key" :disabled="!!form.tsig_key_id">
-              Создать новый ключ
-            </el-checkbox>
+            <el-select
+              v-model="form.tsig_key_id"
+              clearable
+              filterable
+              style="width: 100%"
+              placeholder="не нужен"
+            >
+              <el-option
+                v-for="k in tsigKeys"
+                :key="k.key_id"
+                :label="`${k.key_id} (${k.scope})`"
+                :value="k.key_id"
+                :disabled="k.status !== 'active'"
+              />
+            </el-select>
+            <div class="muted small-p" style="margin-top:4px">
+              Ключи создаются на странице
+              <router-link to="/tsig-keys">TSIG-ключи</router-link>
+              — там же задаётся область действия (зоны).
+            </div>
           </el-form-item>
         </el-col>
       </el-row>
@@ -263,6 +276,8 @@ import {
   createDnsServer,
   updateDnsServer,
   deleteDnsServer,
+  fetchTsigKeys,
+  type TsigKey,
 } from "../api/client";
 import { messageFromAxios } from "../utils/dns";
 
@@ -290,13 +305,23 @@ const configDialogVisible = ref(false);
 const configText = ref("");
 const configServerId = ref("");
 
+const tsigKeys = ref<TsigKey[]>([]);
+
+async function loadTsigKeys() {
+  try {
+    const resp = await fetchTsigKeys();
+    tsigKeys.value = resp.keys;
+  } catch {
+    // non-critical
+  }
+}
+
 const form = reactive({
   name: "",
   server_type: "knot",
   address: "",
   port: 53,
   tsig_key_id: "",
-  create_key: false,
   delivery_method: "manual",
   delivery_config: "{}",
   notes: "",
@@ -350,7 +375,6 @@ function resetForm() {
   form.address = "";
   form.port = 53;
   form.tsig_key_id = "";
-  form.create_key = false;
   form.delivery_method = "manual";
   form.delivery_config = "{}";
   form.notes = "";
@@ -379,7 +403,6 @@ function openEditDialog(server: DnsServer) {
   form.address = server.address;
   form.port = server.port;
   form.tsig_key_id = server.tsig_key_id ?? "";
-  form.create_key = false;
   form.delivery_method = server.delivery_method;
   form.delivery_config = server.delivery_config;
   form.notes = server.notes;
@@ -446,9 +469,6 @@ async function submitForm() {
   };
   if (form.tsig_key_id.trim()) {
     body.tsig_key_id = form.tsig_key_id.trim();
-  }
-  if (form.create_key) {
-    body.create_key = true;
   }
 
   saving.value = true;
@@ -562,7 +582,7 @@ watch(() => form.delivery_method, (method) => {
 });
 
 onMounted(async () => {
-  await Promise.all([loadServers(), loadTypes()]);
+  await Promise.all([loadServers(), loadTypes(), loadTsigKeys()]);
 });
 </script>
 

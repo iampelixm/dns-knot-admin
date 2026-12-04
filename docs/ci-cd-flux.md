@@ -81,7 +81,6 @@ kubectl -n dns-knot create secret generic dnsadmin-auth \
   --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
   --from-literal=ADMIN_USERNAME=admin \
   --from-literal=ADMIN_PASSWORD='<пароль>' \
-  --from-literal=MASTER_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # pull-секрет к git.summer-site.ru/pelixm
@@ -102,7 +101,7 @@ kubectl -n dns-knot create secret tls dnsadmin-webhook-tls \
 Манифесты в `deploy/k8s` повторяют живой Deployment dnsadmin: тот же
 `hostPath /var/lib/rancher/k3s/storage/dnsadmin` (SQLite), тот же `nodeName`
 master, те же env и Secret'ы. При первом reconcile Flux обновит Deployment
-(появится `MASTER_ENCRYPTION_KEY` и `AUTO_BACKUP_*`, смонтируется `/data`).
+(появится `AUTO_BACKUP_*`, смонтируется `/data`).
 Существующая `dnsadmin.db` сохранится: путь hostPath не менялся.
 
 `startup_backup()` идемпотентен по `sha256`: если БД уже содержит версии

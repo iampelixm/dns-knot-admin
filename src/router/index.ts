@@ -17,6 +17,7 @@ const router = createRouter({
     { path: "/", name: "home", component: Home },
     { path: "/zones/:zone", name: "zone-editor", component: Zones },
     { path: "/dns-servers", name: "dns-servers", component: () => import("../views/DnsServers.vue") },
+    { path: "/tsig-keys", name: "tsig-keys", component: () => import("../views/TsigKeys.vue") },
     { path: "/knot-conf", name: "knot-conf", component: KnotConfig },
     { path: "/ingress-wizard", name: "ingress-wizard", component: () => import("../views/IngressWizard.vue") },
   ],

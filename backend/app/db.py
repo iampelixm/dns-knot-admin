@@ -335,7 +335,6 @@ def startup_backup(
     zones_imported = 0
     versions_imported = 0
     tsig_keys_imported = 0
-    tsig_skipped = 0
 
     conn = get_db()
     try:
@@ -370,27 +369,18 @@ def startup_backup(
             for item in tsig_keys_data:
                 kid = item["key_id"]
                 alg = item.get("algorithm", "hmac-sha256")
-                secret_plain = item.get("secret_plaintext", "")
                 scope = item.get("scope", "axfr")
-                try:
-                    encrypted = crypto_utils.encrypt_secret(secret_plain)
-                except RuntimeError:
-                    # MASTER_ENCRYPTION_KEY не задан: зоны импортировать всё
-                    # равно можно, а TSIG-ключи — только когда ключ появится.
-                    tsig_skipped += 1
-                    continue
+                # Секрет в БД не пишем: источник правды — Secret knot-axfr.
+                # Здесь только карточка (алгоритм/scope), чтобы UI видел ключ.
                 conn.execute(
-                    "INSERT OR IGNORE INTO tsig_keys (key_id, algorithm, secret_encrypted, scope) "
-                    "VALUES (?, ?, ?, ?)",
-                    (kid, alg, encrypted, scope),
+                    "INSERT OR IGNORE INTO tsig_keys "
+                    "(key_id, algorithm, secret_encrypted, scope) "
+                    "VALUES (?, ?, '', ?)",
+                    (kid, alg, scope),
                 )
                 tsig_keys_imported += 1
 
-        # Флаг ставим, только если все ключи удалось обработать: иначе при
-        # следующем старте (уже с MASTER_ENCRYPTION_KEY) импорт повторится и
-        # дозаведёт то, что раньше пропустили.
-        if tsig_skipped == 0:
-            setting_set_raw(conn, "initial_backup_done", "true")
+        setting_set_raw(conn, "initial_backup_done", "true")
         conn.commit()
 
         _migrate_zone_records_from_versions_in_conn(conn, zone_files)
@@ -401,18 +391,11 @@ def startup_backup(
     finally:
         conn.close()
 
-    if tsig_skipped:
-        logger.warning(
-            "startup_backup: MASTER_ENCRYPTION_KEY не задан — пропущено TSIG-ключей: %d",
-            tsig_skipped,
-        )
-
     return {
         "status": "ok",
         "zones_imported": zones_imported,
         "versions_imported": versions_imported,
         "tsig_keys_imported": tsig_keys_imported,
-        "tsig_keys_skipped": tsig_skipped,
     }
 
 

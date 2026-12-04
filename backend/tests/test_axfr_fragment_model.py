@@ -33,7 +33,7 @@ def test_parse_example_shape() -> None:
     assert model.acls[0].id == "axfr-allowed"
     assert model.acls[0].action == "transfer"
     assert model.acls[0].address == ["127.0.0.1", "198.51.100.0/24"]
-    assert model.acls[0].key == "secondary-example"
+    assert model.acls[0].key == ["secondary-example"]
 
 
 def test_round_trip_minimal() -> None:
@@ -57,7 +57,8 @@ acl:
     assert m2.model_dump() == m.model_dump()
 
 
-def test_extra_top_level_warning() -> None:
+def test_extra_top_level_preserved() -> None:
+    """Прочие секции (remote и т.п.) сохраняются и не теряются при сборке."""
     yml = """other: true
 key:
   - id: x
@@ -67,9 +68,10 @@ acl: []
 """
     m, w = parse_axfr_fragment(yml)
     assert m is not None
-    assert w is not None
-    assert "other" in w
+    assert w is None
     assert m.keys[0].id == "x"
+    assert m.extra_sections["other"] is True
+    assert "other" in render_axfr_fragment(m)
 
 
 def test_empty_fragment() -> None:

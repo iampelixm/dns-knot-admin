@@ -70,15 +70,8 @@ spec:
                 secretKeyRef:
                   name: dnsadmin-auth
                   key: ADMIN_PASSWORD
-            # MASTER_ENCRYPTION_KEY нужен для шифрования TSIG-секретов в SQLite.
-            # Ключ обязателен; создаётся вручную в Secret dnsadmin-auth
-            # (см. README: openssl rand -base64 32).
-            - name: MASTER_ENCRYPTION_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: dnsadmin-auth
-                  key: MASTER_ENCRYPTION_KEY
-                  optional: true
+            # Секреты TSIG хранятся только в Secret knot-axfr.
+            # MASTER_ENCRYPTION_KEY больше не нужен (в БД секретов нет).
             - name: WEBHOOK_GROUP_NAME
               value: dnsadmin.knot.io
             - name: TLS_CERT_PATH

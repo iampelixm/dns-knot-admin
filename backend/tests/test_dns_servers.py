@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db as _db
+from app import tsig as _tsig
 
 JWT_SECRET = "test-jwt-secret-for-testing"
 TOKEN = jwt.encode({"sub": "admin"}, JWT_SECRET, algorithm="HS256")
@@ -26,6 +27,27 @@ def _patch_env(monkeypatch: pytest.MonkeyPatch) -> None:
     _db.migrate()
     yield
     os.unlink(tmp)
+
+
+class _FakeCore:
+    """Secret knot-axfr с одним ключом — источник секрета для инструкций."""
+
+    def __init__(self, yaml_text: str) -> None:
+        self.yaml_text = yaml_text
+
+    def read_namespaced_secret(self, name: str, namespace: str):
+        import base64
+
+        sec = type("Sec", (), {})()
+        sec.data = {"axfr.conf": base64.b64encode(self.yaml_text.encode()).decode()}
+        return sec
+
+
+def _fake_clients(secret_yaml: str):
+    import app.main as _main
+
+    core = _FakeCore(secret_yaml)
+    return lambda: (core, object())
 
 
 @pytest.fixture
@@ -80,7 +102,8 @@ class TestCreateServer:
         assert s["port"] == 53
         assert s["delivery_method"] == "manual"
 
-    def test_create_with_key(self, client: TestClient) -> None:
+    def test_create_with_key_is_rejected(self, client: TestClient) -> None:
+        """Автосоздание секрета в БД убрано: ключи живут только в Secret."""
         resp = client.post(
             "/api/dns-servers",
             headers=_AUTH,
@@ -92,21 +115,11 @@ class TestCreateServer:
                 "create_key": True,
             },
         )
-        assert resp.status_code == 201
-        s = resp.json()["server"]
-        assert s["tsig_key_id"] is not None
-        assert s["tsig_key_id"].startswith("server-")
+        assert resp.status_code == 400
+        assert "TSIG-ключи" in resp.json()["detail"]
 
     def test_create_with_existing_key(self, client: TestClient) -> None:
-        conn = _db.get_db()
-        encrypted = _db.crypto_utils.encrypt_secret("dGVzdC1zZWNyZXQ=")
-        conn.execute(
-            "INSERT INTO tsig_keys (key_id, algorithm, secret_encrypted, scope) "
-            "VALUES (?, ?, ?, ?)",
-            ("my-key", "hmac-sha256", encrypted, "dns_update"),
-        )
-        conn.commit()
-        conn.close()
+        _tsig.upsert_card("my-key", algorithm="hmac-sha256", scope="dns_update")
 
         resp = client.post(
             "/api/dns-servers",
@@ -195,16 +208,10 @@ class TestDeleteServer:
 
 
 class TestInstruction:
-    def test_instruction_knot(self, client: TestClient) -> None:
-        conn = _db.get_db()
-        encrypted = _db.crypto_utils.encrypt_secret("c2VjcmV0MTIz")
-        conn.execute(
-            "INSERT INTO tsig_keys (key_id, algorithm, secret_encrypted, scope) "
-            "VALUES (?, ?, ?, ?)",
-            ("test-key", "hmac-sha256", encrypted, "dns_update"),
-        )
-        conn.commit()
-        conn.close()
+    def test_instruction_knot(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        yaml_text = "key:\n  - id: test-key\n    algorithm: hmac-sha256\n    secret: c2VjcmV0MTIz\n"
+        monkeypatch.setattr("app.main.get_clients", _fake_clients(yaml_text))
+        _tsig.upsert_card("test-key", algorithm="hmac-sha256", scope="dns_update")
         _db.create_dns_server("srv1", "Test", "knot", "10.0.0.1", tsig_key_id="test-key")
 
         resp = client.get("/api/dns-servers/srv1/instruction", headers=_AUTH)
@@ -214,16 +221,10 @@ class TestInstruction:
         assert "test-key" in text
         assert "c2VjcmV0MTIz" in text
 
-    def test_instruction_bind(self, client: TestClient) -> None:
-        conn = _db.get_db()
-        encrypted = _db.crypto_utils.encrypt_secret("YmluZC1zZWNyZXQ=")
-        conn.execute(
-            "INSERT INTO tsig_keys (key_id, algorithm, secret_encrypted, scope) "
-            "VALUES (?, ?, ?, ?)",
-            ("bind-key", "hmac-sha256", encrypted, "axfr"),
-        )
-        conn.commit()
-        conn.close()
+    def test_instruction_bind(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        yaml_text = "key:\n  - id: bind-key\n    algorithm: hmac-sha256\n    secret: YmluZC1zZWNyZXQ=\n"
+        monkeypatch.setattr("app.main.get_clients", _fake_clients(yaml_text))
+        _tsig.upsert_card("bind-key", algorithm="hmac-sha256", scope="axfr")
         _db.create_dns_server("srv1", "Test BIND", "bind", "10.0.0.1", tsig_key_id="bind-key")
 
         resp = client.get("/api/dns-servers/srv1/instruction", headers=_AUTH)

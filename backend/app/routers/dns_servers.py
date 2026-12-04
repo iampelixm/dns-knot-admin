@@ -13,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from app import db as _db
+from app import tsig as _tsig
 
 router = APIRouter(prefix="/api/dns-servers", tags=["DNS Servers"])
 
@@ -22,6 +23,45 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 _VALID_TYPES = {"knot", "bind", "powerdns", "generic"}
 _VALID_DELIVERY = {"manual", "agent", "api"}
+
+
+def _secret_for(key_id: str | None) -> tuple[str, str]:
+    """(algorithm, secret) из Secret `knot-axfr`. Секрет в БД не хранится."""
+    if not key_id:
+        return "", ""
+    try:
+        from app.main import (
+            KNOT_AXFR_SECRET_KEY,
+            KNOT_AXFR_SECRET_NAME,
+            NAMESPACE,
+            get_clients,
+        )
+        from app.axfr_secret import read_axfr_secret
+
+        core, _ = get_clients()
+        st = read_axfr_secret(
+            core,
+            namespace=NAMESPACE,
+            secret_name=KNOT_AXFR_SECRET_NAME,
+            secret_key=KNOT_AXFR_SECRET_KEY,
+        )
+        if st.content is None:
+            return "", ""
+        model = _tsig.read_fragment(st.content)
+        entry = _tsig.secret_keys(model).get(key_id)
+        if not entry:
+            return "", ""
+        return entry.algorithm, entry.secret
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
+def _key_exists(key_id: str) -> bool:
+    """Ключ есть либо в карточке БД, либо в Secret."""
+    if _tsig.get_card(key_id) is not None:
+        return True
+    _, secret = _secret_for(key_id)
+    return bool(secret)
 
 
 def _get_current_user(
@@ -177,17 +217,17 @@ def get_instruction(
     key_id = server.get("tsig_key_id")
     if not key_id:
         return {"instruction": "Для этого сервера не назначен TSIG-ключ."}
-    conn = _db.get_db()
-    row = conn.execute(
-        "SELECT key_id, algorithm, secret_encrypted FROM tsig_keys WHERE key_id = ?",
-        (key_id,),
-    ).fetchone()
-    conn.close()
-    if not row:
-        return {"instruction": f"TSIG-ключ '{key_id}' не найден в БД."}
-    secret_plain = _db.crypto_utils.decrypt_secret(row["secret_encrypted"])
+    alg, secret_plain = _secret_for(key_id)
+    if not secret_plain:
+        return {
+            "instruction": (
+                f"TSIG-ключ '{key_id}' назначен серверу, но отсутствует в Secret "
+                "knot-axfr. Создайте ключ на странице TSIG-ключей."
+            )
+        }
+    card = _tsig.get_card(key_id) or {}
     text = _instruction_text(
-        server["server_type"], row["key_id"], row["algorithm"], secret_plain,
+        server["server_type"], key_id, alg or card.get("algorithm", "hmac-sha256"), secret_plain,
     )
     return {"instruction": text}
 
@@ -203,15 +243,7 @@ def _delivery_commands(server: dict, zones: list[dict]) -> tuple[list[str], list
     secret = ""
     alg = ""
     if key_id:
-        conn = _db.get_db()
-        row = conn.execute(
-            "SELECT algorithm, secret_encrypted FROM tsig_keys WHERE key_id = ?",
-            (key_id,),
-        ).fetchone()
-        conn.close()
-        if row:
-            secret = _db.crypto_utils.decrypt_secret(row["secret_encrypted"])
-            alg = row["algorithm"]
+        alg, secret = _secret_for(key_id)
 
     if st == "knot":
         post.append("knotc conf-check")
@@ -245,16 +277,8 @@ def _generate_config(server: dict, zones: list[dict]) -> str:
     key_id = server.get("tsig_key_id")
     key_block = ""
     if key_id:
-        conn = _db.get_db()
-        row = conn.execute(
-            "SELECT algorithm, secret_encrypted FROM tsig_keys WHERE key_id = ?",
-            (key_id,),
-        ).fetchone()
-        conn.close()
-        if row:
-            secret = _db.crypto_utils.decrypt_secret(row["secret_encrypted"])
-            alg = row["algorithm"]
-        else:
+        alg, secret = _secret_for(key_id)
+        if not secret:
             key_id = None
     else:
         alg = ""
@@ -407,28 +431,19 @@ def create_server(
 
     tsig_key_id = body.tsig_key_id
     if body.create_key:
-        conn = _db.get_db()
-        key_id = f"server-{sid}"
-        raw_secret = os.urandom(32)
-        import base64
-        secret_b64 = base64.b64encode(raw_secret).decode()
-        encrypted = _db.crypto_utils.encrypt_secret(secret_b64)
-        conn.execute(
-            "INSERT OR IGNORE INTO tsig_keys (key_id, algorithm, secret_encrypted, scope) "
-            "VALUES (?, ?, ?, ?)",
-            (key_id, "hmac-sha256", encrypted, "dns_update"),
+        # Секреты TSIG с версии 0.5 живут только в Secret knot-axfr.
+        # Здесь ключ не создаём (у него нет зоны/ACL) — просим завести его
+        # на странице «TSIG-ключи», где задаётся и область действия.
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Автосоздание ключа для сервера отключено: создайте ключ на "
+                "странице «TSIG-ключи» (там же задаётся область действия) "
+                "и выберите его здесь по id."
+            ),
         )
-        conn.commit()
-        conn.close()
-        tsig_key_id = key_id
-    elif tsig_key_id:
-        conn = _db.get_db()
-        row = conn.execute(
-            "SELECT key_id FROM tsig_keys WHERE key_id = ?", (tsig_key_id,)
-        ).fetchone()
-        conn.close()
-        if not row:
-            raise HTTPException(status_code=400, detail=f"TSIG-ключ '{tsig_key_id}' не найден")
+    elif tsig_key_id and not _key_exists(tsig_key_id):
+        raise HTTPException(status_code=400, detail=f"TSIG-ключ '{tsig_key_id}' не найден")
 
     server = _db.create_dns_server(
         server_id=sid,
@@ -451,6 +466,8 @@ def update_server(
     _: Dict[str, Any] = Depends(_get_current_user),
 ) -> Dict[str, Any]:
     """Обновить DNS-сервер (частичное обновление)."""
+    if body.tsig_key_id and not _key_exists(body.tsig_key_id):
+        raise HTTPException(status_code=400, detail=f"TSIG-ключ '{body.tsig_key_id}' не найден")
     server = _db.update_dns_server(
         server_id,
         name=body.name,

@@ -6,6 +6,7 @@
         <nav class="nav-links">
           <router-link class="nav-link" to="/">Зоны</router-link>
           <router-link class="nav-link" to="/dns-servers">DNS-серверы</router-link>
+          <router-link class="nav-link" to="/tsig-keys">TSIG-ключи</router-link>
           <router-link class="nav-link" to="/knot-conf">knot.conf</router-link>
           <router-link class="nav-link" to="/ingress-wizard">Ingress</router-link>
         </nav>
@@ -333,9 +334,18 @@
                       />
                     </template>
                   </el-table-column>
-                  <el-table-column prop="key" label="key (TSIG)" min-width="140">
+                  <el-table-column prop="key" label="key (TSIG)" min-width="160">
                     <template #default="{ row }">
-                      <el-select v-model="row.key" clearable filterable placeholder="—" style="width: 100%">
+                      <el-select
+                        v-model="row.key"
+                        multiple
+                        clearable
+                        filterable
+                        collapse-tags
+                        collapse-tags-tooltip
+                        placeholder="—"
+                        style="width: 100%"
+                      >
                         <el-option v-for="k in axfrKeysWithId" :key="k.id" :label="k.id" :value="k.id" />
                       </el-select>
                     </template>
@@ -525,7 +535,7 @@ function cloneAxfrStructured(s: AxfrStructured): AxfrStructured {
       id: a.id ?? "",
       action: a.action || "transfer",
       address: [...(a.address || [])],
-      key: a.key ?? null,
+      key: [...(a.key || [])],
     })),
   };
 }
@@ -564,7 +574,7 @@ function addAxfrAcl() {
     id: "",
     action: "transfer",
     address: [],
-    key: null,
+    key: [],
   });
 }
 

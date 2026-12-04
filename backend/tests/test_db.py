@@ -212,7 +212,8 @@ class TestStartupBackup:
         conn.close()
         assert len(zones) == 0  # new-zone.com was NOT imported
 
-    def test_tsig_secret_encrypted(self) -> None:
+    def test_tsig_secret_not_stored_in_db(self) -> None:
+        """Секреты TSIG в БД не хранятся: источник правды — Secret knot-axfr."""
         tsig_data = [
             {"key_id": "mykey", "algorithm": "hmac-sha256",
              "secret_plaintext": "supersecret", "scope": "dns_update"},
@@ -220,13 +221,14 @@ class TestStartupBackup:
         db.startup_backup({}, knot_conf=None, tsig_keys_data=tsig_data)
 
         conn = db.get_db()
-        row = conn.execute("SELECT secret_encrypted FROM tsig_keys WHERE key_id = 'mykey'").fetchone()
+        row = conn.execute(
+            "SELECT algorithm, scope, secret_encrypted FROM tsig_keys WHERE key_id = 'mykey'"
+        ).fetchone()
         conn.close()
-        encrypted = row["secret_encrypted"]
-        assert encrypted != "supersecret"
-
-        from app.crypto_utils import decrypt_secret
-        assert decrypt_secret(encrypted) == "supersecret"
+        assert row["algorithm"] == "hmac-sha256"
+        assert row["scope"] == "dns_update"
+        assert row["secret_encrypted"] == ""
+        assert "supersecret" not in row["secret_encrypted"]
 
     def test_existing_zone_versions_not_duplicated(self) -> None:
         # БД осталась с ручного деплоя: версия уже есть, флага нет.
@@ -237,26 +239,6 @@ class TestStartupBackup:
         assert result["zones_imported"] == 0
         assert result["versions_imported"] == 0
         assert len(db.list_versions("example.com")) == 1
-
-    def test_missing_encryption_key_skips_tsig_but_imports_zones(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.delenv("MASTER_ENCRYPTION_KEY", raising=False)
-        tsig_data = [
-            {"key_id": "axfr", "algorithm": "hmac-sha256",
-             "secret_plaintext": "secret", "scope": "axfr"},
-        ]
-        result = db.startup_backup(
-            {"example.com": ZONE_PAREN_SERIAL}, knot_conf=None, tsig_keys_data=tsig_data
-        )
-
-        assert result["status"] == "ok"
-        assert result["zones_imported"] == 1
-        assert result["tsig_keys_imported"] == 0
-        assert result["tsig_keys_skipped"] == 1
-        # Флаг не выставлен — при старте с ключом TSIG импортируется повторно.
-        assert db.setting_get("initial_backup_done") is None
-
 
 SAMPLE_ZONE = (
     """$ORIGIN test.com.\n$TTL 3600\n@ IN SOA ns1 admin.test.com (\n"""

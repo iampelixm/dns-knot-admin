@@ -181,7 +181,8 @@ export type AxfrAclRow = {
   id: string;
   action: string;
   address: string[];
-  key?: string | null;
+  /** Knot допускает несколько ключей на ACL. */
+  key?: string[] | null;
 };
 
 export type AxfrStructured = {
@@ -323,6 +324,93 @@ export async function fetchBackupStatus(): Promise<BackupStatusResponse> {
 export async function runBackupNow(): Promise<BackupRunResponse> {
   const { data } = await api.post<BackupRunResponse>("/api/backup/run");
   return data;
+}
+
+// --- TSIG keys ---
+
+export type TsigAcl = {
+  id: string;
+  action: string;
+  address: string[];
+};
+
+export type TsigKey = {
+  key_id: string;
+  algorithm: string;
+  scope: "axfr" | "dns_update" | "both" | string;
+  status: string;
+  description?: string;
+  created_at?: string | null;
+  revoked_at?: string | null;
+  acls: TsigAcl[];
+  /** Зоны, где ключ реально действует (через ACL в knot.conf). */
+  zones: string[];
+  in_secret: boolean;
+  drift?: string | null;
+  used_by?: { servers: string[]; zones: string[] };
+};
+
+export type TsigKeyListResponse = { keys: TsigKey[] };
+
+export type TsigMetaResponse = {
+  algorithms: string[];
+  readonly: string[];
+  scopes: string[];
+};
+
+export type CreateTsigAcl = {
+  id: string;
+  action: "transfer" | "update";
+  address: string[];
+  zones: string[];
+};
+
+export type CreateTsigKeyBody = {
+  key_id?: string;
+  algorithm: string;
+  scope: string;
+  description?: string;
+  acls: CreateTsigAcl[];
+};
+
+export async function fetchTsigKeys(): Promise<TsigKeyListResponse> {
+  const { data } = await api.get<TsigKeyListResponse>("/api/tsig-keys");
+  return data;
+}
+
+export async function fetchTsigMeta(): Promise<TsigMetaResponse> {
+  const { data } = await api.get<TsigMetaResponse>("/api/tsig-keys/algorithms");
+  return data;
+}
+
+export async function createTsigKey(body: CreateTsigKeyBody): Promise<{
+  key_id: string;
+  algorithm: string;
+  scope: string;
+  secret: string;
+  zones: string[];
+}> {
+  const { data } = await api.post("/api/tsig-keys", body);
+  return data;
+}
+
+export async function revealTsigSecret(
+  keyId: string,
+): Promise<{ key_id: string; algorithm: string; secret: string }> {
+  const { data } = await api.get(`/api/tsig-keys/${encodeURIComponent(keyId)}/secret`);
+  return data;
+}
+
+export async function assignTsigZones(keyId: string, zones: string[]): Promise<void> {
+  await api.put(`/api/tsig-keys/${encodeURIComponent(keyId)}/zones`, { zones });
+}
+
+export async function revokeTsigKey(keyId: string): Promise<void> {
+  await api.post(`/api/tsig-keys/${encodeURIComponent(keyId)}/revoke`);
+}
+
+export async function deleteTsigKey(keyId: string): Promise<void> {
+  await api.delete(`/api/tsig-keys/${encodeURIComponent(keyId)}`);
 }
 
 export type KnotConfModel = {

@@ -90,7 +90,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 app = FastAPI(
     title="dnsadmin",
-    version="0.4.18",
+    version="0.5.0",
     description=(
         "Управление DNS-зонами Knot DNS в Kubernetes. "
         "JWT-аутентификация, редактор зон, управление TSIG-ключами, "
@@ -523,12 +523,23 @@ async def startup():
             result = _db.startup_backup(zone_files, knot_conf, tsig_keys_data)
             if result["status"] == "ok":
                 logger.info(
-                    "startup_backup: zones=%d versions=%d tsig_keys=%d skipped=%d",
+                    "startup_backup: zones=%d versions=%d tsig_keys=%d",
                     result["zones_imported"],
                     result["versions_imported"],
                     result["tsig_keys_imported"],
-                    result.get("tsig_keys_skipped", 0),
                 )
+            # Карточки TSIG: приводим в соответствие с Secret, чтобы UI сразу
+            # показывал реальные ключи (секреты в БД не хранятся).
+            if tsig_keys_data is not None or st.code == "ok":
+                try:
+                    from app import tsig as _tsig
+
+                    model = _tsig.read_fragment(st.content if st.code == "ok" else "")
+                    created = _tsig.sync_cards_from_secret(model)
+                    if created:
+                        logger.info("tsig: заведено карточек ключей из Secret: %d", created)
+                except Exception:  # noqa: BLE001
+                    logger.warning("tsig: не удалось синхронизировать карточки", exc_info=True)
         except Exception:
             logger.warning("startup_backup skipped (not in cluster?):\n%s", traceback.format_exc())
 

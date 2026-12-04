@@ -7,9 +7,9 @@ kind: Kustomization
 #
 # prerequisites (создаются вручную, в git не лежат):
 #   Secret dnsadmin-auth         — JWT_SECRET / ADMIN_USERNAME / ADMIN_PASSWORD
-#                                  (и MASTER_ENCRYPTION_KEY для шифрования TSIG)
 #   Secret registry-summersite   — imagePullSecret к git.summer-site.ru
 #   Secret dnsadmin-webhook-tls  — TLS для webhook на 8443
+#   Secret knot-axfr             — TSIG-ключи и ACL (управляются из UI /api/tsig-keys)
 #
 # Namespace dns-knot намеренно НЕ в ресурсах: в нём живут Knot, зоны и
 # Secret'ы. Flux не должен владеть namespace'ом и не должен иметь возможности
