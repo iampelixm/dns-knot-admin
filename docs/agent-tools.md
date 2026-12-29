@@ -82,7 +82,22 @@ dnsctl drift
 зависимостей. Конфигурация через окружение: `DNSADMIN_URL`,
 `DNSADMIN_TOKEN`.
 
-### Через CLI (рекомендуется)
+### Одна команда: `setup-mcp.sh` (рекомендуется)
+
+```bash
+clients/dnsctl/setup-mcp.sh        # спросит пароль администратора dnsadmin
+```
+
+Скрипт создаёт токен, подключает сервер и проверяет результат. Он учитывает
+важную особенность: если конфиг OpenCode на машине управляется
+**agent-console** (есть `~/.config/opencode/.agent-console-state.json`), тот
+перезаписывает `opencode.jsonc` из своих настроек — правка файла руками
+пропадёт. В этом случае скрипт публикует `mcp.dnsadmin` в настройках console
+(профиль `base`) и применяет ревизию через `packages/plugin` — сервер
+остаётся после следующих синхронизаций. Без console — обычный
+`opencode mcp add`.
+
+### Через CLI OpenCode (если нет agent-console)
 
 ```bash
 export DNSADMIN_TOKEN=dnsa_...   # токен из /api/tokens
