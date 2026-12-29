@@ -8,6 +8,27 @@
 
 В контейнере один процесс **uvicorn** отдаёт SPA, `/api/*` и `/health`.
 
+## Документация
+
+| Тема | Документ |
+|---|---|
+| Записи DNS: создание, изменение, удаление, версии, reconcile | **[docs/records.md](docs/records.md)** |
+| Агенты: API-токены, CLI `dnsctl`, MCP-сервер | **[docs/agent-tools.md](docs/agent-tools.md)** |
+| REST API | **[docs/api.md](docs/api.md)** (Swagger: `/docs`) |
+| TSIG-ключи и область действия | **[docs/tsig.md](docs/tsig.md)** |
+| CI/CD и GitOps | **[docs/ci-cd-flux.md](docs/ci-cd-flux.md)** |
+| Архитектура и этапы | [PLAN.md](PLAN.md) |
+
+Коротко про записи:
+
+```bash
+# JWT админа или scoped-токен агента
+curl -s $API/api/zones/example.com/records -H "Authorization: Bearer $TOKEN"
+curl -s -X POST $API/api/zones/example.com/records \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"api","rtype":"A","value":"10.0.0.5","ttl":300}'
+```
+
 ## Разработка (только фронт, hot reload)
 
 ```bash

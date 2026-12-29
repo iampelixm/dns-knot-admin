@@ -409,3 +409,25 @@ DELETE /api/zones/{zone}/acl/{key_id} — удалить ключ
 | 10 | 6 | Per-zone ACL API + push в knot.conf | integration test |
 | 11 | 7 | `tsig_poller.py` — polling раз в час | test + playground |
 | 12 | 8 | Фронтенд: client.ts, TsigKeys.vue, Backup.vue, вкладка Версии | manual |
+---
+
+## 0.6.0 — записи, reconcile, агенты (2026-12-29)
+
+Статус: **сделано**.
+
+- Record-level API (`routers/records.py`) поверх zone-файла ConfigMap;
+  `dry_run`, устойчивые `id`, bulk-удаление, проверка CNAME.
+- `app/live_zone.py`: AXFR с primary (Secret `knot-axfr`), diff и merge.
+- Поллер: версии `source='dns'` + авто-вливание потерянных записей
+  (`source='reconcile'`, env `RECONCILE_FROM_DNS`, guard 300 с).
+- Scoped API-токены (`api_tokens`) и единая авторизация для всех роутеров.
+- CLI `dnsctl` + MCP-сервер (`clients/dnsctl/`), 11 tools.
+- Документация: `docs/records.md`, `docs/agent-tools.md`.
+
+Открытый техдолг:
+
+- UI-вкладка для записей (сейчас правки через форму зоны/API).
+- Опционально: рестарт Knot без простоя (agent + `knotc zone-reload` вместо
+  пересоздания пода), чтобы apply не зависел от TTL-пропагации.
+- Reconcile «extra» (записи, удалённые напрямую в DNS) сейчас только
+  логируется — удаление из ConfigMap автоматически не делается осознанно.

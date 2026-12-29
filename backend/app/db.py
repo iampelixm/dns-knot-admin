@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import hashlib
 from typing import Any
@@ -83,6 +84,18 @@ CREATE TABLE IF NOT EXISTS zone_servers (
     FOREIGN KEY (zone_name) REFERENCES zones(zone_name) ON DELETE CASCADE,
     FOREIGN KEY (server_id) REFERENCES dns_servers(id) ON DELETE CASCADE,
     UNIQUE(zone_name, server_id)
+);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    scope TEXT NOT NULL DEFAULT 'read',
+    zones TEXT NOT NULL DEFAULT '["*"]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_used_at TEXT,
+    expires_at TEXT,
+    revoked_at TEXT
 );
 """
 
@@ -752,29 +765,33 @@ def list_zone_records(zone_name: str, source: str | None = None) -> list[dict]:
 def replace_records_from_form(zone_name: str, records: list[dict], source: str = "local") -> list[int]:
     """Заменить все записи с указанным source на переданные. Возвращает список id вставленных записей."""
     conn = get_db()
-    conn.execute("DELETE FROM zone_records WHERE zone_name = ? AND source = ?", (zone_name, source))
-    ids: list[int] = []
-    now = "datetime('now')"
-    for i, rec in enumerate(records):
+    try:
         conn.execute(
-            f"INSERT INTO zone_records "
-            f"(zone_name, name, ttl, rtype, value, source, master_rec_id, ord, created_at, updated_at) "
-            f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, {now}, {now})",
-            (
-                zone_name,
-                rec.get("name", "@"),
-                rec.get("ttl"),
-                rec.get("rtype", "A"),
-                rec.get("value", ""),
-                source,
-                rec.get("master_rec_id"),
-                i,
-            ),
+            "DELETE FROM zone_records WHERE zone_name = ? AND source = ?", (zone_name, source)
         )
-        ids.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
-    conn.commit()
-    conn.close()
-    return ids
+        ids: list[int] = []
+        now = "datetime('now')"
+        for i, rec in enumerate(records):
+            conn.execute(
+                f"INSERT INTO zone_records "
+                f"(zone_name, name, ttl, rtype, value, source, master_rec_id, ord, created_at, updated_at) "
+                f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, {now}, {now})",
+                (
+                    zone_name,
+                    rec.get("name", "@"),
+                    rec.get("ttl"),
+                    rec.get("rtype", "A"),
+                    rec.get("value", ""),
+                    source,
+                    rec.get("master_rec_id"),
+                    i,
+                ),
+            )
+            ids.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+        conn.commit()
+        return ids
+    finally:
+        conn.close()
 
 
 def append_master_records(zone_name: str, master_zone: str) -> int:
@@ -880,3 +897,109 @@ def migrate_zone_records_from_versions(zone_files: dict[str, str] | None = None)
     finally:
         conn.close()
     return {"status": "ok"}
+
+# ── API-токены для агентов ──
+
+TOKEN_PREFIX = "dnsa_"
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_api_token(
+    name: str,
+    scope: str = "read",
+    zones: list[str] | None = None,
+    expires_at: str | None = None,
+) -> dict:
+    """Создать токен. Плейнтекст возвращается один раз, в БД — только sha256."""
+    if scope not in ("read", "write"):
+        raise ValueError("scope должен быть read или write")
+    zones = [z.strip().rstrip(".") for z in (zones or ["*"]) if z and z.strip()]
+    if not zones:
+        zones = ["*"]
+    token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    token_id = secrets.token_hex(8)
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO api_tokens (id, name, token_hash, scope, zones, expires_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (token_id, name, _hash_token(token), scope, json.dumps(zones), expires_at),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM api_tokens WHERE id = ?", (token_id,)).fetchone()
+    conn.close()
+    out = _public_token_row(dict(row))
+    out["token"] = token
+    return out
+
+
+def _public_token_row(row: dict) -> dict:
+    row = dict(row)
+    row.pop("token_hash", None)
+    row["zones"] = safe_json_list(row.get("zones"))
+    return row
+
+
+def list_api_tokens() -> list[dict]:
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM api_tokens ORDER BY created_at DESC").fetchall()
+    conn.close()
+    return [_public_token_row(dict(r)) for r in rows]
+
+
+def get_api_token(token: str) -> dict | None:
+    """Найти активный токен по плейнтексту (сравнение по sha256)."""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM api_tokens WHERE token_hash = ?", (_hash_token(token),)
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return None
+    out = dict(row)
+    if out.get("revoked_at"):
+        return None
+    return out
+
+
+def touch_api_token(token_id: str) -> None:
+    conn = get_db()
+    conn.execute(
+        "UPDATE api_tokens SET last_used_at = datetime('now') WHERE id = ?", (token_id,)
+    )
+    conn.commit()
+    conn.close()
+
+
+def revoke_api_token(token_id: str) -> bool:
+    conn = get_db()
+    cur = conn.execute(
+        "UPDATE api_tokens SET revoked_at = datetime('now') "
+        "WHERE id = ? AND revoked_at IS NULL",
+        (token_id,),
+    )
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def delete_api_token(token_id: str) -> bool:
+    conn = get_db()
+    cur = conn.execute("DELETE FROM api_tokens WHERE id = ?", (token_id,))
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def safe_json_list(raw: str | None) -> list[str]:
+    try:
+        val = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(val, list):
+        return []
+    return [str(x) for x in val]

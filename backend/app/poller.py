@@ -107,6 +107,135 @@ def snapshot_zones(
     return {"changed": changed, "unchanged": unchanged, "total": len(zone_files)}
 
 
+def _zone_declared(knot_conf: str, zone_name: str) -> bool:
+    try:
+        from app.knot_conf import zone_declared_in_knot_conf
+
+        return zone_declared_in_knot_conf(knot_conf, zone_name)
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _reconcile_enabled() -> bool:
+    return os.environ.get("RECONCILE_FROM_DNS", "true").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _guard_seconds() -> int:
+    try:
+        return int(os.environ.get("RECONCILE_GUARD_SECONDS", "300"))
+    except ValueError:
+        return 300
+
+
+def reconcile_live_zones() -> dict[str, Any]:
+    """Сверить живую зону с ConfigMap и вернуть потерянные записи.
+
+    Живая зона читается с primary по AXFR. Записи, которые есть в DNS, но
+    отсутствуют в ConfigMap (добавлены мимо dnsadmin), вливаются обратно,
+    чтобы пережить рестарт Knot. Если reconcile выключен — живая зона всё
+    равно сохраняется версией (`source='dns'`), когда отличается от истории.
+    """
+    import datetime as _dt
+
+    from app.live_zone import (
+        LiveZoneError,
+        diff_records,
+        fetch_live_zone,
+        merge_records,
+    )
+
+    if not _enabled():
+        return {"enabled": False, "reconciled": [], "skipped": []}
+    zone_files, data = _read_zone_files()
+    knot_conf = data.get("knot.conf", "")
+    guard = _guard_seconds()
+    now = _dt.datetime.utcnow()
+    reconciled: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+
+    for key, content in sorted(zone_files.items()):
+        zone_name = key[:-5]
+        if _db.is_follower(zone_name):
+            continue
+        if knot_conf and not _zone_declared(knot_conf, zone_name):
+            # Файл лежит в ConfigMap, но зона не объявлена в knot.conf — AXFR не будет.
+            continue
+        last_apply = _db.setting_get(f"last_apply:{zone_name}")
+        if last_apply:
+            try:
+                if (now - _dt.datetime.fromisoformat(last_apply)).total_seconds() < guard:
+                    continue
+            except ValueError:
+                pass
+        try:
+            live = fetch_live_zone(zone_name)
+        except LiveZoneError as e:
+            logger.warning("reconcile: %s — не удалось прочитать живую зону: %s", zone_name, e)
+            skipped.append({"zone": zone_name, "reason": str(e)})
+            continue
+        except Exception as e:  # noqa: BLE001 — не роняем бэкап из-за одного сбоя
+            logger.exception("reconcile: %s — ошибка чтения живой зоны", zone_name)
+            skipped.append({"zone": zone_name, "reason": f"{type(e).__name__}: {e}"})
+            continue
+
+        drift = diff_records(zone_name, content, live)
+        if drift["missing"]:
+            if not _reconcile_enabled():
+                _ensure_live_version(zone_name, live)
+                skipped.append(
+                    {"zone": zone_name, "reason": "reconcile выключен", "missing": len(drift["missing"])}
+                )
+                continue
+            merged = merge_records(zone_name, content, drift["missing"])
+            from app.main import _apply_zone_update
+
+            result = _apply_zone_update(zone_name, merged, version_source="reconcile")
+            logger.info(
+                "reconcile: %s — восстановлено записей: %d (status=%s)",
+                zone_name,
+                len(drift["missing"]),
+                result.get("status"),
+            )
+            reconciled.append(
+                {
+                    "zone": zone_name,
+                    "records": drift["missing"],
+                    "status": result.get("status"),
+                    "version_id": result.get("version_id"),
+                }
+            )
+            continue
+
+        if drift["extra"]:
+            logger.info(
+                "reconcile: %s — в ConfigMap %d записей нет в живой зоне (не трогаем)",
+                zone_name,
+                len(drift["extra"]),
+            )
+        _ensure_live_version(zone_name, live)
+
+    return {"enabled": _reconcile_enabled(), "reconciled": reconciled, "skipped": skipped}
+
+
+def _ensure_live_version(zone_name: str, live_text: str) -> None:
+    """Сохранить версию живой зоны, если она отличается от последней в истории."""
+    from app.live_zone import normalized_checksum
+
+    latest = _db.get_latest_version(zone_name)
+    if latest is not None and normalized_checksum(zone_name, latest["content"]) == normalized_checksum(
+        zone_name, live_text
+    ):
+        return
+    serial = _db._extract_serial(live_text)
+    checksum = _db.sha256sum(live_text)
+    _db.create_version(zone_name, live_text, serial, checksum, source="dns")
+
+
 def _check_soa(
     zone_names: list[str],
     serials: dict[str, int],
@@ -169,6 +298,7 @@ def run_once(*, source: str = "poller", probe_soa: bool = True) -> dict[str, Any
     try:
         zone_files, _ = _read_zone_files()
         snap = snapshot_zones(zone_files, source=source)
+        live = reconcile_live_zones()
 
         serials: dict[str, int] = {}
         if probe_soa:
@@ -186,6 +316,8 @@ def run_once(*, source: str = "poller", probe_soa: bool = True) -> dict[str, Any
                 "last_unchanged": snap["unchanged"],
                 "last_total": snap["total"],
                 "soa_drift": {z: v for z, v in soa.items() if v.get("drift")},
+                "last_reconciled": live.get("reconciled", []),
+                "last_reconcile_skipped": live.get("skipped", []),
                 "runs": _state["runs"] + 1,
             }
         )
@@ -196,7 +328,7 @@ def run_once(*, source: str = "poller", probe_soa: bool = True) -> dict[str, Any
             len(snap["changed"]),
             snap["unchanged"],
         )
-        return {"status": "ok", **snap, "soa": soa}
+        return {"status": "ok", **snap, "soa": soa, "reconcile": live}
     except Exception as e:  # noqa: BLE001
         _state.update(
             {

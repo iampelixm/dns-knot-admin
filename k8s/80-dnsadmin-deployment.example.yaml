@@ -76,6 +76,11 @@ spec:
               value: "3600"
             - name: ZONE_VERSIONS_LIMIT
               value: "100"
+            # Сверка с живой зоной (AXFR) и возврат потерянных записей в ConfigMap
+            - name: RECONCILE_FROM_DNS
+              value: "true"
+            - name: RECONCILE_GUARD_SECONDS
+              value: "300"
           readinessProbe:
             httpGet:
               path: /health

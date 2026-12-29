@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import jwt
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
@@ -44,6 +44,9 @@ from app.routers import zones as _zones_router
 from app.routers import dns_servers as _dns_servers_router
 from app.routers import zone_servers as _zone_servers_router
 from app.routers import backup as _backup_router
+from app.routers import records as _records_router
+from app.routers import tokens as _tokens_router
+from app.auth import require_user as _require_user
 from app import poller as _poller
 
 _settings = _Settings()
@@ -105,6 +108,8 @@ app.include_router(_zones_router.router)
 app.include_router(_dns_servers_router.router)
 app.include_router(_zone_servers_router.router)
 app.include_router(_backup_router.router)
+app.include_router(_records_router.router)
+app.include_router(_tokens_router.router)
 
 
 def get_clients():
@@ -384,27 +389,11 @@ def _issue_token(username: str) -> str:
 
 
 def get_current_user(
+    request: Request,
     cred: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> Dict[str, Any]:
-    if cred is None or cred.scheme.lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Требуется Bearer-токен",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not JWT_SECRET:
-        raise HTTPException(status_code=500, detail="JWT_SECRET не задан")
-    try:
-        payload = jwt.decode(cred.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except jwt.PyJWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Неверный или просроченный токен",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not payload.get("sub"):
-        raise HTTPException(status_code=401, detail="Неверный токен")
-    return payload
+    """JWT администратора (UI) или scoped API-токен агента."""
+    return _require_user(request, cred)
 
 
 class WebhookChallengeRequest(BaseModel):
@@ -1700,6 +1689,8 @@ def _apply_zone_update(
     if cm.data.get("knot.conf"):
         cm.data["knot.conf"] = _ensure_primary_notify_and_peers(cm.data["knot.conf"], zone_name)
     core.patch_namespaced_config_map(CONFIGMAP_NAME, NAMESPACE, cm)
+    # Метка для reconcile: не «возвращать» записи, которые только что удалили через API.
+    _db.setting_set(f"last_apply:{zone_name}", dt.datetime.utcnow().isoformat())
 
     ts = _trigger_knot_restart(apps)
 
@@ -1769,14 +1760,12 @@ def upsert_zone_record(
     body: UpsertRecordBody,
     _: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Добавить или обновить одну запись в зоне (по имени + типу).
+    """Добавить или заменить запись по имени+типу (совместимость, v1).
 
-    Автоматически:
-    - serial bump
-    - рестарт primary Knot
-    - синхронизация secondary ConfigMap (для новых зон)
-    - zone-notify
+    Предпочтительный способ — `POST/PUT/DELETE /api/zones/{zone}/records`.
     """
+    from app import records as _rl
+
     validate_zone_name(zone_name)
     core, _ = get_clients()
     cm = core.read_namespaced_config_map(CONFIGMAP_NAME, NAMESPACE)
@@ -1784,30 +1773,28 @@ def upsert_zone_record(
     data = dict(cm.data or {})
     if key not in data:
         raise HTTPException(status_code=404, detail=f"Зона {zone_name} не найдена")
+    content = data[key]
+    rt = body.rtype.strip().upper()
     try:
-        form = zone_text_to_form(zone_name, data[key])
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Не удалось разобрать zone-файл: {e}") from e
-    records: list[dict] = form.get("records", [])
-    match = next(
-        (r for r in records if r.get("name") == body.name and r.get("rtype") == body.rtype),
-        None,
-    )
-    if match:
-        match["value"] = body.value
-        if body.ttl is not None:
-            match["ttl"] = body.ttl
-    else:
-        rec: Dict[str, Any] = {"name": body.name, "rtype": body.rtype, "value": body.value}
-        if body.ttl is not None:
-            rec["ttl"] = body.ttl
-        records.append(rec)
-    form["records"] = records
-    try:
-        text = form_to_zone_text(zone_name, form)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Не удалось сформировать zone-файл: {e}") from e
-    return _apply_zone_update(zone_name, text)
+        owner = _rl.normalize_owner(zone_name, body.name)
+        match = next(
+            (r for r in _rl.list_records(zone_name, content) if r["name"] == owner and r["rtype"] == rt),
+            None,
+        )
+        if match:
+            form, _public = _rl.update_record(
+                zone_name, content, match["id"], value=body.value, ttl=body.ttl
+            )
+        else:
+            form, _public, _created = _rl.add_record(
+                zone_name, content, name=body.name, rtype=rt, value=body.value, ttl=body.ttl
+            )
+        text = _rl.render(zone_name, form)
+    except _rl.RecordError as e:
+        raise HTTPException(status_code=409 if e.code == "conflict" else 400, detail=str(e)) from e
+    result = _apply_zone_update(zone_name, text)
+    _db.replace_records_from_form(zone_name, form.get("records", []), source="local")
+    return result
 
 
 @app.put("/api/zones/{zone_name}")

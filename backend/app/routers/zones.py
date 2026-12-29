@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app import db as _db
@@ -24,28 +24,12 @@ def _format_zone(z: dict | None) -> dict | None:
 
 
 def _get_current_user(
+    request: Request,
     cred: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> Dict[str, Any]:
-    if cred is None or cred.scheme.lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Требуется Bearer-токен",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not JWT_SECRET:
-        raise HTTPException(status_code=500, detail="JWT_SECRET не задан")
-    import jwt
-    try:
-        payload = jwt.decode(cred.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except jwt.PyJWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Неверный или просроченный токен",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not payload.get("sub"):
-        raise HTTPException(status_code=401, detail="Неверный токен")
-    return payload
+    from app.auth import require_user
+
+    return require_user(request, cred)
 
 
 @router.get("")

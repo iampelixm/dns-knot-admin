@@ -852,3 +852,55 @@ GET    /api/zones/{zone}/versions/{id}/export  — скачать версию �
 DELETE /api/zones/{zone}/versions/{id}         — удалить версию
 POST   /api/zones/{zone}/versions/{id}/restore — пролить версию в ConfigMap + рестарт Knot
 ```
+
+---
+
+## Записи зон (record-level API)
+
+Полное описание — **[records.md](records.md)**. Кратко:
+
+```
+GET    /api/zones/{zone}/records[?name=&rtype=]  — список записей с устойчивыми id
+GET    /api/zones/{zone}/records/{id}            — одна запись
+POST   /api/zones/{zone}/records[?dry_run=1]     — добавить запись
+PUT    /api/zones/{zone}/records/{id}[?dry_run=1]— изменить запись
+DELETE /api/zones/{zone}/records/{id}[?dry_run=1]— удалить запись
+DELETE /api/zones/{zone}/records?name=&rtype=&value=  — удалить по фильтру
+GET    /api/zones/{zone}/live                    — фактическая зона (AXFR) + drift
+POST   /api/zones/{zone}/reconcile[?dry_run=1]   — вернуть потерянные записи в ConfigMap
+```
+
+`id` = `sha256(owner|type|canonical rdata)[:16]`, не зависит от TTL и порядка
+строк. `dry_run` возвращает итоговый zone-файл без применения и без рестарта.
+Follower-зоны не редактируются (`409`).
+
+`POST /api/zones/{zone}/upsert-record` сохранён для совместимости и теперь
+реализован поверх record-API.
+
+## API-токены для агентов
+
+Подробности — **[agent-tools.md](agent-tools.md)**.
+
+```
+GET    /api/tokens                 — список (без секретов), только админ
+POST   /api/tokens                 — создать: {"name","scope":"read|write","zones":["*"]}
+POST   /api/tokens/{id}/revoke     — отозвать
+DELETE /api/tokens/{id}            — удалить
+```
+
+Токен (`dnsa_…`) передаётся так же: `Authorization: Bearer dnsa_…`.
+`scope=read` запрещает мутации, `zones` ограничивает зоны для мутаций.
+
+## Авто-восстановление потерянных записей
+
+Помимо бэкапа ConfigMap поллер читает живую зону с primary (AXFR + TSIG из
+Secret `knot-axfr`) и:
+
+- сохраняет версию реального состояния (`source='dns'`), если оно отличается;
+- вливает в ConfigMap записи, которые есть в DNS, но потерялись
+  (`source='reconcile'`), кроме `_acme-challenge.*`.
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `RECONCILE_FROM_DNS` | `true` | вливать потерянные записи обратно |
+| `RECONCILE_GUARD_SECONDS` | `300` | не трогать зону, которую меняли через API недавно |

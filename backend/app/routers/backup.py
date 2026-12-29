@@ -7,7 +7,7 @@ import os
 import tarfile
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
@@ -22,18 +22,12 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _get_current_user(
+    request: Request,
     cred: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> Dict[str, Any]:
-    if cred is None or cred.scheme.lower() != "bearer":
-        raise HTTPException(status_code=401, detail="Требуется Bearer-токен")
-    if not JWT_SECRET:
-        raise HTTPException(status_code=500, detail="JWT_SECRET не задан")
-    import jwt
-    try:
-        payload = jwt.decode(cred.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Неверный или просроченный токен")
-    return payload
+    from app.auth import require_user
+
+    return require_user(request, cred)
 
 
 # ── История версий зоны ──
