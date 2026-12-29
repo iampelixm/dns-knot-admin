@@ -52,6 +52,18 @@ def _interval() -> int:
         return 3600
 
 
+def _reconcile_interval() -> int:
+    try:
+        return int(os.environ.get("RECONCILE_INTERVAL", "600"))
+    except ValueError:
+        return 600
+
+
+def _loop_interval() -> int:
+    """Период цикла: не реже, чем нужно для reconcile."""
+    return max(30, min(_interval(), _reconcile_interval()))
+
+
 def _enabled() -> bool:
     return os.environ.get("AUTO_BACKUP_ENABLED", "true").strip().lower() not in (
         "0",
@@ -359,13 +371,15 @@ def status() -> dict[str, Any]:
     return {
         "enabled": _enabled(),
         "interval": _interval(),
+        "loop_interval": _loop_interval(),
+        "reconcile_interval": _reconcile_interval(),
         "running": _task is not None and not _task.done(),
         **merged,
     }
 
 
 async def _loop() -> None:
-    interval = _interval()
+    interval = _loop_interval()
     if interval <= 0:
         logger.info("auto-backup: интервал <= 0 — поллер выключен")
         return

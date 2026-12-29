@@ -165,7 +165,10 @@ dnsadmin, становятся durable в течение интервала по
 - Защита от гонок: если зону меняли через API менее
   `RECONCILE_GUARD_SECONDS` (300 с) назад, reconcile её пропускает.
 - Ручной запуск: `POST /api/zones/{zone}/reconcile` (`?dry_run=true`).
-- Статус: `GET /api/backup/status` (`last_reconciled`, `last_reconcile_skipped`).
+- Период — `RECONCILE_INTERVAL` (по умолчанию 600 с; цикл поллера идёт с
+  минимальным из `RECONCILE_INTERVAL` и `AUTO_BACKUP_INTERVAL` периодом).
+- Статус: `GET /api/backup/status` (`last_reconciled`, `last_reconcile_skipped`,
+  `reconcile_interval`).
 - Если AXFR недоступен, поллер пишет warning и не трогает зону; версии из
   ConfigMap продолжают сниматься.
 

@@ -20,7 +20,8 @@
   реальную зону; записывает версии `source='dns'` и автоматически вливает в
   ConfigMap записи, потерянные при рестарте Knot (`source='reconcile'`).
   Эфемерные `_acme-challenge.*` не вливаются; свежие правки через API
-  защищены `RECONCILE_GUARD_SECONDS`.
+  защищены `RECONCILE_GUARD_SECONDS`. Reconcile идёт чаще бэкапа:
+  `RECONCILE_INTERVAL` (600 с), цикл поллера — минимум из интервалов.
 - **Scoped API-токены** (`app/auth.py`, `routers/tokens.py`): `read`/`write`,
   ограничение списком зон, отзыв/срок действия; в БД только `sha256`.
   Работают на всех `/api/*` эндпоинтах вместе с JWT.

@@ -81,6 +81,8 @@ spec:
               value: "true"
             - name: RECONCILE_GUARD_SECONDS
               value: "300"
+            - name: RECONCILE_INTERVAL
+              value: "600"
           readinessProbe:
             httpGet:
               path: /health

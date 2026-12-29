@@ -904,3 +904,4 @@ Secret `knot-axfr`) и:
 |---|---|---|
 | `RECONCILE_FROM_DNS` | `true` | вливать потерянные записи обратно |
 | `RECONCILE_GUARD_SECONDS` | `300` | не трогать зону, которую меняли через API недавно |
+| `RECONCILE_INTERVAL` | `600` | период reconcile (общий цикл поллера — минимум из него и `AUTO_BACKUP_INTERVAL`) |
