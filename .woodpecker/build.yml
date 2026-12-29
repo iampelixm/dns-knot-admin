@@ -26,6 +26,9 @@ steps:
     environment:
       REGISTRY_PUSH_TOKEN:
         from_secret: registry-push-key
+      # Внутренний сервис Gitea по ClusterIP: имя *.gitea.svc.cluster.local
+      # не резолвится из docker-контейнеров шага (backend=docker на хосте).
+      PUSH_REGISTRY: "10.43.177.41:3000"
     commands:
       - eval "$(sh scripts/ci/registry.sh)"
       - sh scripts/ci/docker-config.sh
@@ -47,6 +50,9 @@ steps:
     environment:
       REGISTRY_PUSH_TOKEN:
         from_secret: registry-push-key
+      # Внутренний сервис Gitea по ClusterIP: имя *.gitea.svc.cluster.local
+      # не резолвится из docker-контейнеров шага (backend=docker на хосте).
+      PUSH_REGISTRY: "10.43.177.41:3000"
     commands:
       - eval "$(sh scripts/ci/registry.sh)"
       - sh scripts/ci/docker-config.sh
