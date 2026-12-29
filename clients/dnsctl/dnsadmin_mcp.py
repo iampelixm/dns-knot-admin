@@ -18,17 +18,41 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dnsctl import ApiError, Client  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
+
+INSTRUCTIONS = """\
+Сервер dnsadmin управляет DNS-зонами Knot DNS. Используй инструменты dns_*
+для ЛЮБЫХ операций с DNS-записями (посмотреть, добавить, изменить, удалить,
+история, сверка). НЕ используй для этого nsupdate/DDNS, не правь ConfigMap
+knot-config, zone-файлы и knot.conf руками и не трогай поды Knot через kubectl:
+записи, добавленные мимо dnsadmin, теряются при рестарте.
+
+Порядок работы:
+1. Сначала dns_list_records (с фильтром по name/rtype) или dns_get_record —
+   увидеть текущее состояние и устойчивый id записи.
+2. Перед любым изменением вызови его с dry_run=true и покажи пользователю,
+   что именно изменится. Применяй без dry_run после подтверждения; если
+   пользователь явно просит применить — можно сразу.
+3. Одна операция = одно применение: оно перезапускает primary Knot (~15-20 с).
+   Не делай несколько подряд, батчи изменения в одну операцию.
+4. Запись пропала/не отдаётся: dns_live_zone покажет missing/extra,
+   dns_reconcile вернёт потерянные записи в источник.
+5. Откат: dns_list_versions -> dns_restore_version.
+6. Ошибки: 403 — у токена нет прав/зоны; 409 — CNAME-конфликт или follower;
+   400 — некорректное имя/значение; 502 — AXFR/живая зона недоступны.
+"""
+
+
 SERVER_INFO = {"name": "dnsadmin", "version": "1.0.0"}
 
 _TOOLS = [
     {
         "name": "dns_list_zones",
-        "description": "Список DNS-зон, которыми управляет dnsadmin.",
+        "description": "Список DNS-зон, которыми управляет dnsadmin. Начни с него, если неизвестно точное имя зоны.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "dns_list_records",
-        "description": "Записи зоны с устойчивыми id. Можно фильтровать по имени и типу.",
+        "description": "Записи зоны с устойчивыми id (основной способ посмотреть DNS). Фильтры name/rtype необязательны. Вызывай перед любым изменением.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -41,7 +65,7 @@ _TOOLS = [
     },
     {
         "name": "dns_get_record",
-        "description": "Получить одну запись по её id.",
+        "description": "Получить одну запись по id из dns_list_records.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -54,8 +78,9 @@ _TOOLS = [
     {
         "name": "dns_add_record",
         "description": (
-            "Добавить запись. Точный дубль — no-op. По умолчанию применяет зону "
-            "(serial bump + рестарт Knot ~15-20 с); dry_run=true возвращает zone-файл без применения."
+            "Добавить DNS-запись. Точный дубль — no-op. Сначала вызывай с dry_run=true "
+            "и покажи пользователю; без dry_run применяет зону (serial bump + рестарт Knot "
+            "~15-20 с). Не используй nsupdate вместо этого инструмента."
         ),
         "inputSchema": {
             "type": "object",
@@ -72,7 +97,7 @@ _TOOLS = [
     },
     {
         "name": "dns_update_record",
-        "description": "Изменить значение/TTL/имя/тип записи по id.",
+        "description": "Изменить значение/TTL/имя/тип записи по id. Сначала dry_run=true, затем применение.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -89,7 +114,7 @@ _TOOLS = [
     },
     {
         "name": "dns_delete_record",
-        "description": "Удалить запись по id.",
+        "description": "Удалить запись по id (получить id через dns_list_records). dry_run=true — показать без применения.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -102,7 +127,7 @@ _TOOLS = [
     },
     {
         "name": "dns_delete_records",
-        "description": "Удалить все записи по фильтру (нужен хотя бы один: имя/тип/значение).",
+        "description": "Удалить все записи по фильтру (нужен хотя бы один: name/rtype/value). Сначала dry_run=true — операция массовая.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -118,8 +143,9 @@ _TOOLS = [
     {
         "name": "dns_live_zone",
         "description": (
-            "Фактическая зона с primary (AXFR) и расхождения с ConfigMap: "
-            "missing (есть в DNS, нет в источнике) / extra."
+            "Фактическая зона с primary (AXFR) и расхождения с источником: missing "
+            "(есть в DNS, нет в ConfigMap) / extra. Используй, если запись пропала или "
+            "не отдаётся."
         ),
         "inputSchema": {
             "type": "object",
@@ -129,7 +155,7 @@ _TOOLS = [
     },
     {
         "name": "dns_reconcile",
-        "description": "Вернуть в ConfigMap записи, которые потерялись при рестарте Knot.",
+        "description": "Вернуть в источник записи, которые есть в DNS, но потерялись (удаляются рестартом Knot). Сначала dry_run=true.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -141,7 +167,7 @@ _TOOLS = [
     },
     {
         "name": "dns_list_versions",
-        "description": "История версий зоны (бэкапы/изменения).",
+        "description": "История версий зоны (бэкапы/изменения) — для отката и аудита.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -153,7 +179,7 @@ _TOOLS = [
     },
     {
         "name": "dns_restore_version",
-        "description": "Откатить зону к версии из истории.",
+        "description": "Откатить зону к версии из истории (id — из dns_list_versions). Это применение с рестартом Knot.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -269,6 +295,7 @@ def handle(msg: dict) -> None:
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": SERVER_INFO,
+                "instructions": INSTRUCTIONS,
             },
         )
         return

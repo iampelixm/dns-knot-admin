@@ -13,6 +13,7 @@
 | Тема | Документ |
 |---|---|
 | Записи DNS: создание, изменение, удаление, версии, reconcile | **[docs/records.md](docs/records.md)** |
+| MCP для агентов: как пользоваться, когда вызывать, ошибки | **[docs/mcp-usage.md](docs/mcp-usage.md)** |
 | Агенты: API-токены, CLI `dnsctl`, MCP-сервер | **[docs/agent-tools.md](docs/agent-tools.md)** |
 | REST API | **[docs/api.md](docs/api.md)** (Swagger: `/docs`) |
 | TSIG-ключи и область действия | **[docs/tsig.md](docs/tsig.md)** |
