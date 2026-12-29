@@ -82,29 +82,87 @@ dnsctl drift
 зависимостей. Конфигурация через окружение: `DNSADMIN_URL`,
 `DNSADMIN_TOKEN`.
 
-Пример для opencode (`~/.config/opencode/opencode.jsonc`):
+### Через CLI (рекомендуется)
 
-```json
+```bash
+export DNSADMIN_TOKEN=dnsa_...   # токен из /api/tokens
+opencode mcp add dnsadmin --global \
+  --env DNSADMIN_URL=https://dnsadmin.summer-site.ru \
+  --env DNSADMIN_TOKEN=$DNSADMIN_TOKEN \
+  -- python3 /home/pelixm/configs/dns-knot-admin/clients/dnsctl/dnsadmin_mcp.py
+```
+
+`--env` принимает только `key=value` (голый `--env NAME` — ошибка), и CLI
+пишет значение **буквально в конфиг**. Файл конфига может быть читаем группой,
+поэтому после добавления замените секрет на подстановку из окружения:
+
+```jsonc
+"environment": {
+  "DNSADMIN_URL": "https://dnsadmin.summer-site.ru",
+  "DNSADMIN_TOKEN": "{env:DNSADMIN_TOKEN}"
+}
+```
+
+Проверка:
+
+```bash
+opencode mcp list
+# ✓ agent-console  connected
+# ✓ dnsadmin       connected
+```
+
+В TUI — `/mcps` (там же connect/disconnect). Конфиг применяется на лету,
+перезапускать OpenCode не нужно.
+
+### Вручную (V2: `mcp.servers`)
+
+`~/.config/opencode/opencode.jsonc`:
+
+```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "dnsadmin": {
-      "type": "local",
-      "command": ["python3", "/home/pelixm/configs/dns-knot-admin/clients/dnsctl/dnsadmin_mcp.py"],
-      "environment": {
-        "DNSADMIN_URL": "https://dnsadmin.summer-site.ru",
-        "DNSADMIN_TOKEN": "{env:DNSADMIN_TOKEN}"
-      },
-      "enabled": true
+    "servers": {
+      "dnsadmin": {
+        "type": "local",
+        "command": ["python3", "/home/pelixm/configs/dns-knot-admin/clients/dnsctl/dnsadmin_mcp.py"],
+        "protocol": "legacy",
+        "environment": {
+          "DNSADMIN_URL": "https://dnsadmin.summer-site.ru",
+          "DNSADMIN_TOKEN": "{env:DNSADMIN_TOKEN}"
+        }
+      }
     }
   }
 }
 ```
 
-Для Claude Desktop — тот же блок в `mcpServers` (формат `command`/`args`/`env`).
+Важно для V2:
 
-После подключения агент видит инструменты `dns_*` и сам решает, когда их
-вызывать. Пример запроса: «Добавь A-запись api.summer-site.ru → 10.0.0.5,
-сначала dry-run».
+- серверы живут в `mcp.servers`, имя сервера — ключ внутри `servers`;
+- `"enabled": true` больше нет: чтобы не подключать, ставьте `"disabled": true`;
+- `"protocol": "legacy"` — наш сервер говорит классический `initialize`;
+  без этого OpenCode сначала пробует ревизию 2026-07-28 (лишний процесс и
+  задержка на старте);
+- секрет — только через `{env:NAME}`, не инлайном;
+- конфиг применяется на лету, перезапуск не нужен; проверить — `/mcps`
+  (должно быть `✓ dnsadmin connected`) или `opencode mcp list`.
+
+Инструменты в Code Mode: `tools.dnsadmin.dns_list_records(...)`,
+`tools.dnsadmin.dns_add_record(...)` и т.д. (имена `<server>_<tool>` при
+`codemode: false`).
+
+### Проверка без OpenCode
+
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | DNSADMIN_TOKEN=dnsa_... python3 clients/dnsctl/dnsadmin_mcp.py
+```
+
+Должен вернуть `protocolVersion` и список из 11 инструментов.
+
+Для Claude Desktop — тот же блок в `mcpServers` (поля `command`/`args`/`env`).
 
 ## Что умеют инструменты
 
