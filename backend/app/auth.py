@@ -70,6 +70,7 @@ def authenticate(cred: HTTPAuthorizationCredentials | None) -> dict[str, Any]:
             "scope": rec.get("scope") or "read",
             "zones": _db.safe_json_list(rec.get("zones")) or ["*"],
             "token_id": rec["id"],
+            "raw_token": token,
         }
 
     raise HTTPException(

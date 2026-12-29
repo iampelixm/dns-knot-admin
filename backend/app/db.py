@@ -973,6 +973,21 @@ def touch_api_token(token_id: str) -> None:
     conn.close()
 
 
+def revoke_api_tokens_by_name(name: str) -> int:
+    """Отозвать все активные токены с данным именем. Возвращает количество."""
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "UPDATE api_tokens SET revoked_at = datetime('now') "
+            "WHERE name = ? AND revoked_at IS NULL",
+            (name,),
+        )
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
 def revoke_api_token(token_id: str) -> bool:
     conn = get_db()
     cur = conn.execute(

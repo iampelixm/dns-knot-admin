@@ -87,28 +87,33 @@ if [ -f "$STATE" ]; then
         echo "Нужен CONSOLE_ADMIN_TOKEN (Settings -> токен админа) или доступ kubectl к Secret console-secrets" >&2
         exit 1
     }
-    CONSOLE_URL="$CONSOLE_URL" CONSOLE_ADMIN_TOKEN="$CONSOLE_ADMIN_TOKEN" MCP_VALUE="$MCP_VALUE" python3 - <<'PY'
+    CONSOLE_URL="$CONSOLE_URL" CONSOLE_ADMIN_TOKEN="$CONSOLE_ADMIN_TOKEN" \
+    MCP_VALUE="$MCP_VALUE" STATE="$STATE" python3 - <<'PY'
 import json, os, urllib.request
 
 base = os.environ["CONSOLE_URL"].rstrip("/")
 admin = os.environ["CONSOLE_ADMIN_TOKEN"]
 value = json.loads(os.environ["MCP_VALUE"])
+machine = json.load(open(os.environ["STATE"]))["machineId"]
 
 def call(method, path, body=None):
     req = urllib.request.Request(
         base + path,
-        data=json.dumps(body).encode() if body is not None else None,
+        data=json.dumps(body if body is not None else {}).encode(),
         method=method,
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + admin},
     )
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
 
-call("PUT", "/api/v1/settings/values/mcp.dnsadmin?profile=base", {"value": value})
+# Машинный профиль: путь к MCP-серверу локальный, в base его класть нельзя —
+# его унаследуют другие машины.
+profile = call("POST", f"/api/v1/machines/{machine}/profile")["slug"]
+call("PUT", f"/api/v1/settings/values/mcp.dnsadmin?profile={profile}", {"value": value})
 res = call("POST", "/api/v1/settings/values/publish",
-           {"profile": "base", "comment": "add dnsadmin MCP (records API)"})
+           {"profile": profile, "comment": "add dnsadmin MCP (records API)"})
 rev = res["revision"]
-print(f"settings опубликованы: rev {rev['rev']} ({rev['id']})")
+print(f"профиль {profile}, опубликована rev {rev['rev']} ({rev['id']})")
 PY
 
     echo "== 3/3 применяю конфиг на машине"

@@ -46,6 +46,7 @@ from app.routers import zone_servers as _zone_servers_router
 from app.routers import backup as _backup_router
 from app.routers import records as _records_router
 from app.routers import tokens as _tokens_router
+from app.routers import mcp as _mcp_router
 from app.auth import require_user as _require_user
 from app import poller as _poller
 
@@ -110,6 +111,7 @@ app.include_router(_zone_servers_router.router)
 app.include_router(_backup_router.router)
 app.include_router(_records_router.router)
 app.include_router(_tokens_router.router)
+app.include_router(_mcp_router.router)
 
 
 def get_clients():

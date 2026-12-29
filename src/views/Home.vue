@@ -21,7 +21,10 @@
           <el-button link size="small" :loading="healthLoading" @click="loadHealth">Обновить</el-button>
         </div>
       </div>
-      <el-button link type="danger" @click="logout">Выйти</el-button>
+      <div class="header-actions">
+        <el-button link type="primary" @click="downloadMcpScript">Скрипт MCP</el-button>
+        <el-button link type="danger" @click="logout">Выйти</el-button>
+      </div>
     </el-header>
 
     <el-main class="main">
@@ -419,6 +422,21 @@ async function onZoneCreated(name: string) {
 }
 
 // ---- Auth ----
+async function downloadMcpScript() {
+  try {
+    const { data } = await api.get("/api/mcp/install.sh", { responseType: "text" });
+    const blob = new Blob([data], { type: "text/x-shellscript" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "install-dnsadmin-mcp.sh";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    ElMessage.error(messageFromAxios(e));
+  }
+}
+
 function logout() {
   sessionStorage.removeItem(AUTH_TOKEN_KEY);
   router.push({ name: "login" });
@@ -450,6 +468,12 @@ body,
 
 .layout {
   min-height: 100vh;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .header {

@@ -36,6 +36,8 @@ RUN pip3 install --break-system-packages --no-cache-dir -r requirements.txt
 
 COPY backend/run.py .
 COPY backend/app ./app
+# MCP-сервер отдаётся авторизованным через /api/mcp/server.py
+COPY clients/dnsctl/dnsadmin_mcp.py /app/mcp/dnsadmin_mcp.py
 COPY --from=frontend /frontend/dist /app/static
 
 EXPOSE 8080 8443
