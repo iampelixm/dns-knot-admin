@@ -48,13 +48,15 @@ spec:
               value: knot
             - name: DNS_HEALTH_PROBE_ZONE
               value: summersite.ru
-            # Пер-доменные роли: primary first, secondary master (knot-ns2).
+            # Пер-доменные роли: primary first, secondaries master и ns3.
             - name: KNOT_INSTANCES
               value: >-
                 [{"id": "first", "label": "first (primary)", "ip": "37.230.115.233",
                 "role": "primary", "configmap": "knot-config", "deployment": "knot"},
                 {"id": "master", "label": "master (secondary)", "ip": "77.106.252.16",
-                "role": "secondary", "configmap": "knot-config-ns2", "deployment": "knot-ns2"}]
+                "role": "secondary", "configmap": "knot-config-ns2", "deployment": "knot-ns2"},
+                {"id": "ns3", "label": "ns3 (secondary, hello)", "ip": "176.53.173.136",
+                "role": "secondary", "configmap": "knot-config-ns1", "deployment": "knot-ns1"}]
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
