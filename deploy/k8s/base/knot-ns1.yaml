@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: knot-ns1
+  labels:
+    app: knot-ns1
+    app.kubernetes.io/part-of: dns-knot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: knot-ns1
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: knot-ns1
+        app.kubernetes.io/part-of: dns-knot
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # Третий authoritative (ns3, 176.53.173.136 — NAT на этот узел).
+      nodeSelector:
+        kubernetes.io/hostname: hello.cluster.summersite.ru
+      containers:
+        - name: knot
+          image: cznic/knot:3.4
+          imagePullPolicy: IfNotPresent
+          command: ["knotd"]
+          args: ["-c", "/etc/knot/knot.conf"]
+          ports:
+            - name: dns-udp
+              containerPort: 53
+              protocol: UDP
+            - name: dns-tcp
+              containerPort: 53
+              protocol: TCP
+          livenessProbe:
+            exec:
+              command: ["knotc", "status"]
+            failureThreshold: 3
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            successThreshold: 1
+            timeoutSeconds: 1
+          readinessProbe:
+            exec:
+              command: ["knotc", "status"]
+            failureThreshold: 3
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          volumeMounts:
+            - name: knot-config
+              mountPath: /etc/knot/knot.conf
+              subPath: knot.conf
+              readOnly: true
+            - name: knot-axfr
+              mountPath: /etc/knot/conf.d/axfr.conf
+              subPath: axfr.conf
+              readOnly: true
+            - name: knot-data
+              mountPath: /var/lib/knot
+      volumes:
+        - name: knot-config
+          configMap:
+            name: knot-config-ns1
+        - name: knot-axfr
+          secret:
+            secretName: knot-axfr-secondary
+        - name: knot-data
+          emptyDir: {}

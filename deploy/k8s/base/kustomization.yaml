@@ -1,9 +1,12 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Базовый набор только для dnsadmin. Knot (primary/secondary), dns-agent,
+# Базовый набор: dnsadmin + workload третьего authoritative (ns3/knot-ns1).
 # ConfigMap'ы зон и Secret'ы остаются вне Flux — они управляются вручную и
-# меняются через сам dnsadmin.
+# меняются через сам dnsadmin (Flux откатывал бы добавление/удаление зон).
+# Для ns3 Flux владеет только Deployment; prerequisites:
+#   ConfigMap knot-config-ns1     — создаётся при bootstrap и дальше меняется dnsadmin
+#   Secret knot-axfr-secondary    — TSIG/remote/acl для AXFR с primary (не в git)
 #
 # prerequisites (создаются вручную, в git не лежат):
 #   Secret dnsadmin-auth         — JWT_SECRET / ADMIN_USERNAME / ADMIN_PASSWORD
@@ -24,5 +27,6 @@ resources:
   - rbac.yaml
   - clusterrole.yaml
   - deployment.yaml
+  - knot-ns1.yaml
   - service.yaml
   - ingress-local.yaml

@@ -1,0 +1,79 @@
+# Bootstrap-пример ConfigMap для ns3 (knot-ns1). НЕ применяется Flux:
+# после создания CM меняет сам dnsadmin (добавление/удаление зон), иначе
+# Flux откатывал бы изменения. Deployment ns3 — в base/knot-ns1.yaml.
+#
+# Создать/пересоздать:
+#   kubectl -n dns-knot create configmap knot-config-ns1 \
+#     --from-file=knot.conf=deploy/k8s/knot-ns1.configmap.example.yaml --dry-run=client -o yaml | kubectl apply -f -
+#
+# Здесь лежит только содержимое knot.conf (без обёртки ConfigMap), чтобы
+# команда выше работала как есть.
+server:
+  listen: [10.0.0.2@53, 10.200.0.3@53]
+  identity: ns3
+  nsid: ns3
+
+log:
+  - target: stdout
+    any: info
+
+database:
+  storage: /var/lib/knot
+
+include: /etc/knot/conf.d/axfr.conf
+
+zone:
+  - domain: crowd-talk.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: crowdtalk.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: drovosek-sochi.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: dteldev.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: hoteldev.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: hotelhosta.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: k3s.local
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: summer-site.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: summersite.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: traveldev.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
+
+  - domain: xlitservice.pp.ru
+    master: [primary-remote]
+    acl: [notify-allowed]
+    refresh-min-interval: 14400
