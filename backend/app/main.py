@@ -1731,13 +1731,16 @@ def _delete_zone_from_knot(
     if key not in cm.data:
         return {"status": "zone_not_found_in_cm"}
 
-    del cm.data[key]
-
     knot_conf = cm.data.get("knot.conf", "")
+    patch: Dict[str, Any] = {"data": {key: None}}
     if knot_conf:
-        cm.data["knot.conf"] = remove_zone_from_knot_conf(knot_conf, zone_name)
+        new_conf = remove_zone_from_knot_conf(knot_conf, zone_name)
+        if new_conf != knot_conf:
+            patch["data"]["knot.conf"] = new_conf
 
-    core.patch_namespaced_config_map(CONFIGMAP_NAME, NAMESPACE, cm)
+    # ВАЖНО: merge-patch не удаляет отсутствующие ключи, поэтому ключ зоны
+    # передаём явным null. Иначе zone-файл остаётся в ConfigMap.
+    core.patch_namespaced_config_map(CONFIGMAP_NAME, NAMESPACE, patch)
     ts = _trigger_knot_restart(apps)
 
     removed = _remove_zone_from_peers(zone_name, core, apps)

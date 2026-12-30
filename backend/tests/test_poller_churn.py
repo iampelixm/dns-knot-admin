@@ -54,3 +54,25 @@ def test_snapshot_ignores_dns_versions() -> None:
     result = poller.snapshot_zones({f"{ZONE}.zone": CM}, source="poller")
     assert result["changed"] == []
     assert result["unchanged"] == 1
+
+
+def test_delete_zone_removes_key_via_null_patch(monkeypatch) -> None:
+    """merge-patch не удаляет ключи: зона должна уходить через null."""
+    from unittest.mock import MagicMock
+
+    from app import main as m
+
+    cm = MagicMock()
+    cm.data = {
+        "example.com.zone": "$ORIGIN example.com.\n",
+        "knot.conf": "zone:\n  - domain: other.ru\n",
+    }
+    core = MagicMock()
+    core.read_namespaced_config_map.return_value = cm
+    monkeypatch.setattr(m, "_trigger_knot_restart", lambda apps: "ts")
+    monkeypatch.setattr(m, "_remove_zone_from_peers", lambda *a, **k: [])
+
+    m._delete_zone_from_knot("example.com", core, MagicMock())
+
+    _namespace, _name, body = core.patch_namespaced_config_map.call_args[0]
+    assert body["data"]["example.com.zone"] is None
