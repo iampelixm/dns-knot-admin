@@ -95,7 +95,9 @@ def snapshot_zones(
     for key, content in sorted(zone_files.items()):
         zone_name = key[:-5]
         checksum = _db.sha256sum(content)
-        last = _db.get_latest_version(zone_name)
+        # Сравниваем с последней версией ConfigMap (source != dns): live-версии
+        # (AXFR) не должны провоцировать новый снапшот на каждом цикле.
+        last = _db.get_latest_version(zone_name, exclude_sources=["dns"])
         if last is not None and last["checksum"] == checksum:
             unchanged += 1
             continue

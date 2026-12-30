@@ -42,6 +42,26 @@ def list_zones(
     return {"zones": zones}
 
 
+@router.get("/sync-status")
+def zones_sync_status(
+    _: Dict[str, Any] = Depends(_get_current_user),
+) -> Dict[str, Any]:
+    """Сверка serial по инстансам. Роут должен быть выше /{zone_name}."""
+    from app.main import get_zones_sync_status
+
+    return get_zones_sync_status(_)
+
+
+@router.get("/export")
+def export_zones(
+    _: Dict[str, Any] = Depends(_get_current_user),
+):
+    """Скачать все zone-файлы + knot.conf архивом (не перехватывается /{zone_name})."""
+    from app.main import export_zones as _impl
+
+    return _impl(_)
+
+
 @router.get("/{zone_name}")
 def get_zone(
     zone_name: str,

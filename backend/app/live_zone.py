@@ -198,6 +198,18 @@ def normalized_checksum(zone_name: str, text: str) -> str:
         form = zone_text_to_form(zone_name, text)
         form["soa"] = dict(form.get("soa") or {})
         form["soa"]["serial"] = 0
+        # Порядок записей в исходном тексте произвольный — сортируем, иначе
+        # одинаковые зоны дают разные checksum-ы (и поллер плодит версии).
+        form["records"] = sorted(
+            form.get("records", []),
+            key=lambda r: (
+                str(r.get("name", "@")).lower(),
+                str(r.get("rtype", "")).upper(),
+                str(r.get("value", "")),
+                int(r.get("ttl") or 0),
+            ),
+        )
+        form["ns"] = sorted(form.get("ns", []), key=lambda n: str(n.get("host", "")))
         canonical = form_to_zone_text(zone_name, form)
     except Exception:
         canonical = text

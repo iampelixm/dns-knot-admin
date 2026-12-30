@@ -206,13 +206,18 @@ def sha256sum(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def get_latest_version(zone_name: str) -> dict | None:
+def get_latest_version(zone_name: str, exclude_sources: list[str] | None = None) -> dict | None:
     conn = get_db()
-    row = conn.execute(
+    sql = (
         "SELECT id, zone_name, content, serial, checksum, source, created_at "
-        "FROM zone_versions WHERE zone_name = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-        (zone_name,),
-    ).fetchone()
+        "FROM zone_versions WHERE zone_name = ?"
+    )
+    params: list[Any] = [zone_name]
+    if exclude_sources:
+        sql += " AND source NOT IN (" + ",".join("?" for _ in exclude_sources) + ")"
+        params.extend(exclude_sources)
+    sql += " ORDER BY created_at DESC, id DESC LIMIT 1"
+    row = conn.execute(sql, params).fetchone()
     conn.close()
     return dict(row) if row else None
 
